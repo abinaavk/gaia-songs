@@ -74,3 +74,11 @@ npm run test:e2e        # Playwright; needs a running server
 - Give agent tokens the minimum scopes and an expiry (docs/AGENT_TOKENS.md).
 - Keep `/etc/gaia-songs.env` mode 600 and out of git; `.gitignore` already excludes `.env`, `data/` and databases.
 - Folder import stays off unless `GSONGS_IMPORT_ALLOWLIST` is set.
+
+## Running under gunicorn
+
+`python app.py` (Waitress) is the supported launcher. If you prefer gunicorn, use exactly one worker, because realtime device state is held in memory:
+
+```
+gunicorn -w 1 --threads 16 -b 127.0.0.1:8004 app:app
+```

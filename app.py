@@ -235,6 +235,21 @@ def create_app(config=None) -> Flask:
     return app
 
 
+# Lazy WSGI entry point so `gunicorn app:app` works. Built on first access only, so
+# importing this module (tests, CLI) has no side effects. Run ONE process only
+# (e.g. `gunicorn -w 1 --threads 16 app:app`): realtime state lives in memory.
+_wsgi_app = None
+
+
+def __getattr__(name):
+    global _wsgi_app
+    if name in ("app", "application"):
+        if _wsgi_app is None:
+            _wsgi_app = create_app()
+        return _wsgi_app
+    raise AttributeError(name)
+
+
 # --------------------------------------------------------------------------- CLI
 def port_free(host, port) -> bool:
     s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
