@@ -1,0 +1,39 @@
+# runtime data and secrets
+data/
+.venv/
+venv/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+secrets/
+credentials*.json
+client_secret*.json
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+# node
+node_modules/
+test-results/
+playwright-report/
+# audio (never commit music)
+*.mp3
+*.flac
+*.wav
+*.aiff
+*.aif
+*.m4a
+*.ogg
+*.oga
+*.opus
+*.aac
+*.mp4
+# os / editor
+.DS_Store
+.idea/
+.vscode/
+.claude/

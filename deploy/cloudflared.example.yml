@@ -1,0 +1,18 @@
+# cloudflared named-tunnel config. Replace TUNNEL_ID and the credentials path.
+tunnel: TUNNEL_ID
+credentials-file: /etc/cloudflared/TUNNEL_ID.json
+
+ingress:
+  - hostname: songs.gaiasentinel.online
+    service: http://127.0.0.1:8004
+    originRequest:
+      connectTimeout: 10s
+      noTLSVerify: false
+  - service: http_status:404
+
+# Then set in /etc/gaia-songs.env:
+#   GSONGS_BASE_URL=https://songs.gaiasentinel.online
+#   GSONGS_SECURE_COOKIE=1
+#   GSONGS_TRUST_PROXY=1
+# Note: Cloudflare caps a single proxied upload request at 100 MB on free plans;
+# the admin uploader sends small chunks so this does not limit file size.

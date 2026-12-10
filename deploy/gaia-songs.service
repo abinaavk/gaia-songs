@@ -1,0 +1,26 @@
+[Unit]
+Description=Gaia Songs music server
+After=network.target
+
+[Service]
+Type=simple
+User=gaia
+Group=gaia
+WorkingDirectory=/opt/gaia-songs
+# Secrets and overrides (GSONGS_*) live here, chmod 600
+EnvironmentFile=-/etc/gaia-songs.env
+Environment=GSONGS_DATA=/var/lib/gaia-songs
+ExecStart=/opt/gaia-songs/.venv/bin/python /opt/gaia-songs/app.py
+Restart=on-failure
+RestartSec=3
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/gaia-songs
+# Allow more than the SSE default of open files if you have many listeners
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# Gaia Songs runtime + test dependencies (loose pins; exact versions in requirements.lock.txt)
+Flask>=3.1,<4
+waitress>=3.0,<4
+mutagen>=1.47,<2
+Pillow>=11
+argon2-cffi>=23
+PyJWT>=2.8,<3
+cryptography>=42        # needed by PyJWT for RS256 (Google sign-in)
+requests>=2.32,<3       # Google OAuth + import-from-URL
+pytest>=8
