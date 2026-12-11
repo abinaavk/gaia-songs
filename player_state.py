@@ -13,6 +13,7 @@ from core import ApiError, jdump, jload, now
 DEVICE_TIMEOUT = 20.0     # active device without heartbeat for this long -> pause + unset
 DRIFT_MS = 1500           # accepted divergence between server-extrapolated and reported position
 MAX_DEVICES = 50
+STALE_DEVICE_S = 14 * 86400   # devices unseen this long are forgotten when a new one registers
 DEVICE_TYPES = ("web", "mobile", "desktop", "tv", "speaker", "other")
 
 
@@ -227,6 +228,29 @@ def reap_all(gs) -> int:
 _DEV_ID = re.compile(r"^[A-Za-z0-9_\-]{8,64}$")
 
 
+def _prune_devices(gs, uid, t):
+    """Forget devices that have not been seen for a long time, and make room when the list is full.
+
+    Every browser tab, private window and reinstalled app registers a device, so without this the list
+    fills up and new tabs could no longer start the player. Online and active devices are never removed."""
+    d = gs.db
+    conn = gs.hub.connected_devices(uid)
+    active = (d.one("SELECT active_device_id a FROM playback_state WHERE user_id=?", (uid,)) or {"a": None})["a"]
+    rows = d.q("SELECT id,last_seen FROM devices WHERE user_id=? ORDER BY last_seen", (uid,))
+    gone = [r["id"] for r in rows if r["id"] != active and r["id"] not in conn and t - r["last_seen"] > STALE_DEVICE_S]
+    room = len(rows) - len(gone) - (MAX_DEVICES - 1)
+    if room > 0:
+        for r in rows:
+            if room <= 0:
+                break
+            if r["id"] in gone or r["id"] == active or r["id"] in conn or t - r["last_seen"] <= DEVICE_TIMEOUT:
+                continue
+            gone.append(r["id"])
+            room -= 1
+    for did in gone:
+        d.x("DELETE FROM devices WHERE id=? AND user_id=?", (did, uid))
+
+
 def register_device(gs, uid, did, name, typ) -> str:
     d = gs.db
     name = core.clean_str(name, 60) or "Unnamed device"
@@ -237,6 +261,7 @@ def register_device(gs, uid, did, name, typ) -> str:
         d.x("UPDATE devices SET name=?, type=?, last_seen=? WHERE id=?", (name, typ, t, did))
         dev_id = did
     else:
+        _prune_devices(gs, uid, t)
         if d.one("SELECT COUNT(*) c FROM devices WHERE user_id=?", (uid,))["c"] >= MAX_DEVICES:
             raise ApiError(429, "too_many_devices", "Device limit reached; remove unused devices.")
         dev_id = did if (did and _DEV_ID.match(str(did)) and not row) else uuid.uuid4().hex

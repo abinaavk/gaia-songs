@@ -49,6 +49,21 @@ test.describe('admin upload and moderation', () => {
     await ctx.close();
   });
 
+  test('batch details: rights ticked once, every song publishes itself when ready', async ({ page, loginAs }) => {
+    await loginAs('admin@example.com');
+    await page.goto('/admin/upload');
+    const batch = page.getByRole('region', { name: 'Details for these uploads' });
+    await field(batch, 'Album').fill(`Batch Album ${stamp()}`);
+    await field(batch, 'Licence').selectOption('CC BY');
+    await page.getByTestId('upload-rights').check();
+    await expect(page.getByTestId('upload-autopublish')).toBeChecked();
+    await expect(batch.getByRole('status')).toHaveText(/go live/i);
+    await page.getByTestId('upload-file-input').setInputFiles([{ ...uniqueAudio('upload-one.mp3'), name: `a-${stamp()}.mp3` }, { ...uniqueAudio('upload-one.mp3'), name: `b-${stamp()}.mp3` }]);
+    const cards = page.getByTestId('upload-list').locator('section.card');
+    await expect(cards).toHaveCount(2);
+    for (const i of [0, 1]) await expect(cards.nth(i).getByText('published', { exact: true })).toBeVisible({ timeout: 40000 });
+  });
+
   test('admin pages have no serious a11y violations', async ({ page, loginAs }) => {
     await loginAs('admin@example.com');
     for (const p of ['dashboard', 'tracks', 'albums', 'artists', 'submissions', 'users', 'settings', 'jobs']) {

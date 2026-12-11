@@ -55,3 +55,25 @@
   .contrib-table td { border: 0; padding: 2px 0; }
   .contrib-table td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
 }
+
+/* Upload: one set of details and rights for the whole batch */
+.up-batch .adm-meta .form-grid { margin-bottom: 8px; }
+.up-pub { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.up-pub-note { margin: 4px 0 0 30px; font-size: 13px; }
+.up-pub-note.warn { color: var(--warn); }
+[data-theme=light] .up-pub-note.warn { color: #a16207; }
+.up-bulk { padding: 12px 16px; border-radius: var(--radius); background: var(--elev); align-items: center; gap: 8px; }
+
+/* Dashboard: what needs the admin first */
+.adm-todo { margin-bottom: 16px; }
+.adm-todo h3 { margin: 0 0 8px; }
+.adm-todo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.adm-todo li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: color-mix(in oklab, var(--accent) 10%, var(--panel)); }
+.adm-todo .grow { flex: 1; min-width: 0; }
+.adm-allgood { display: flex; align-items: center; gap: 8px; margin: 0; }
+.adm-allgood a { color: var(--accent-fg); font-weight: 600; }
+
+/* Settings: grouped cards */
+.adm-settings { display: grid; gap: 16px; max-width: 760px; }
+.adm-settings h3 { margin: 0 0 12px; }
+.adm-settings .check { margin: 6px 0; }

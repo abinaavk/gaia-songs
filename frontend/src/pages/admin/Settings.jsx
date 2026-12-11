@@ -3,33 +3,22 @@ import { Async, SkeletonRows } from '../../components/States';
 import { put } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { toast, toastError } from '../../lib/stores';
-import { PageTitle, Field, Check, humanKey } from './common';
+import { PageTitle, Field, Check } from './common';
+
+const REG_LABEL = { invite: 'Invite only', open: 'Anyone can sign up', closed: 'Closed to new people' };
 
 export default function Settings() {
   const state = useApi('/api/admin/settings');
-  const [vals, setVals] = useState(null);
-  const [bad, setBad] = useState({});
+  const [v, setV] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!state.data) return;
-    const src = state.data.settings && typeof state.data.settings === 'object' && !Array.isArray(state.data.settings) ? state.data.settings : state.data;
-    const v = {};
-    Object.entries(src).forEach(([k, x]) => { v[k] = (x !== null && typeof x === 'object') ? JSON.stringify(x, null, 2) : x; });
-    setVals({ src, v });
-  }, [state.data]);
+  useEffect(() => { if (state.data) setV({ ...state.data }); }, [state.data]);
+  const set = (p) => setV((x) => ({ ...x, ...p }));
 
-  const set = (k, x) => setVals((s) => ({ ...s, v: { ...s.v, [k]: x } }));
   const save = async (e) => {
     e.preventDefault();
-    const out = {}; const errs = {};
-    Object.entries(vals.src).forEach(([k, orig]) => {
-      const x = vals.v[k];
-      if (orig !== null && typeof orig === 'object') { try { out[k] = JSON.parse(x); } catch { errs[k] = 'Not valid JSON'; } }
-      else if (typeof orig === 'number') out[k] = x === '' ? null : Number(x);
-      else out[k] = x;
-    });
-    setBad(errs);
-    if (Object.keys(errs).length) { toastError({ message: 'Fix the highlighted fields first.' }); return; }
+    const out = { ...v };
+    delete out.registration_effective;
+    ['aac_bitrate_k', 'transcode_cache_mb', 'max_queue'].forEach((k) => { if (k in out) out[k] = out[k] === '' ? null : Number(out[k]); });
     setBusy(true);
     try { await put('/api/admin/settings', out); toast('Settings saved', 'success'); state.reload(); } catch (er) { toastError(er); } finally { setBusy(false); }
   };
@@ -38,23 +27,41 @@ export default function Settings() {
     <div>
       <PageTitle title="Settings" />
       <Async state={state} skeleton={<SkeletonRows n={5} />}>
-        {() => vals && (
-          <form className="card" onSubmit={save} data-testid="settings-form">
-            <div className="form-grid">
-              {Object.entries(vals.src).map(([k, orig]) => {
-                const x = vals.v[k];
-                if (typeof orig === 'boolean') return <div key={k} style={{ marginBottom: 14 }}><Check label={humanKey(k)} checked={!!x} onChange={(v) => set(k, v)} /></div>;
-                if (orig !== null && typeof orig === 'object') return (
-                  <Field key={k} label={humanKey(k)} hint={bad[k] ? undefined : 'JSON'} className="span-all">
-                    <textarea className="textarea" value={x} spellCheck="false" aria-invalid={!!bad[k]} onChange={(e) => set(k, e.target.value)} style={{ fontFamily: 'ui-monospace, monospace', minHeight: 120 }} />
-                    {bad[k] && <span className="adm-err" role="alert">{bad[k]}</span>}
-                  </Field>
-                );
-                return <Field key={k} label={humanKey(k)}><input className="input" type={typeof orig === 'number' ? 'number' : 'text'} step="any" value={x ?? ''} onChange={(e) => set(k, e.target.value)} /></Field>;
-              })}
-            </div>
-            {!Object.keys(vals.src).length && <p className="muted">No settings are exposed by the server.</p>}
-            <button className="btn btn-primary" type="submit" disabled={busy}>Save settings</button>
+        {() => v && (
+          <form onSubmit={save} data-testid="settings-form" className="adm-settings">
+            <section className="card">
+              <h3>People</h3>
+              <Field label="Who can create an account" hint={`Right now: ${REG_LABEL[v.registration_effective] || v.registration_effective || 'unknown'}`}>
+                <select className="select" value={v.registration ?? ''} onChange={(e) => set({ registration: e.target.value || null })}>
+                  <option value="">Use the server default</option>
+                  <option value="invite">Invite only</option>
+                  <option value="open">Anyone can sign up</option>
+                  <option value="closed">Closed to new people</option>
+                </select>
+              </Field>
+              <Check label="Let listeners contribute songs for review" checked={!!v.allow_contribute} onChange={(x) => set({ allow_contribute: x })} />
+            </section>
+            <section className="card">
+              <h3>Audio files</h3>
+              <Check label="Keep the original file of every upload" checked={!!v.keep_original} onChange={(x) => set({ keep_original: x })} />
+              <Check label="Also make an Opus copy (smaller, good on phones)" checked={!!v.make_opus} onChange={(x) => set({ make_opus: x })} />
+              <Check label="Also make a FLAC copy (lossless)" checked={!!v.make_flac} onChange={(x) => set({ make_flac: x })} />
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <Field label="AAC quality (kbps)" hint="64 to 512. 256 is close to CD quality.">
+                  <input className="input" type="number" min="64" max="512" step="1" value={v.aac_bitrate_k ?? ''} onChange={(e) => set({ aac_bitrate_k: e.target.value })} />
+                </Field>
+                <Field label="Space for converted copies (MB)" hint="Older copies are removed when this fills up.">
+                  <input className="input" type="number" min="0" step="1" value={v.transcode_cache_mb ?? ''} onChange={(e) => set({ transcode_cache_mb: e.target.value })} />
+                </Field>
+              </div>
+            </section>
+            <section className="card">
+              <h3>Playback</h3>
+              <Field label="Longest queue (songs)" hint="10 to 100000">
+                <input className="input" type="number" min="10" max="100000" step="1" value={v.max_queue ?? ''} onChange={(e) => set({ max_queue: e.target.value })} />
+              </Field>
+            </section>
+            <div className="row"><span className="spacer" /><button className="btn btn-primary" type="submit" disabled={busy}>Save settings</button></div>
           </form>
         )}
       </Async>

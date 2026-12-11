@@ -144,6 +144,8 @@ export function togglePlay() {
   const s = ps().state;
   if (!s || !s.track) return;
   if (!s.active_device_id && s.track) { return resumeHere(); }
+  const act = (s.devices || ps().devices || []).find((d) => d.id === s.active_device_id);
+  if (s.active_device_id !== ps().deviceId && act && act.online === false) return resumeHere(); // the other device went away
   const playing = livePlaying();
   const me = isActive();
   if (me) {
@@ -223,23 +225,39 @@ export function addToQueue(tracks, nextUp = false) {
   toast(nextUp ? 'Playing next' : 'Added to queue');
   return cmd('queue_add', { track_ids: ids, next: nextUp });
 }
+// Where a new "play" goes. A click on this device plays here, unless the person picked another device
+// from this one (the device picker) and that device is still the one playing: then this device is a remote.
+const SSget = (k) => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const SSset = (k, v) => { try { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch { /* ignore */ } };
+let remoteTarget = SSget('gs.remote');
+function setRemote(id) { remoteTarget = id && id !== ps().deviceId ? id : null; SSset('gs.remote', remoteTarget); }
+export function playTarget() {
+  const s = ps().state;
+  const me = ps().deviceId;
+  if (remoteTarget && s && s.active_device_id === remoteTarget) {
+    const d = (s.devices || ps().devices || []).find((x) => x.id === remoteTarget);
+    if (!d || d.online !== false) return remoteTarget;
+  }
+  if (remoteTarget && s && s.active_device_id !== remoteTarget) setRemote(null);
+  return me;
+}
+
 export function playTracks(tracks, index = 0, context = null) {
   if (!tracks || !tracks.length) return;
-  const s = ps().state;
-  const target = s?.active_device_id || ps().deviceId;
+  const target = playTarget();
   const base = { target_device_id: target };
   if (context && context.id != null && context.type) return cmd('play', { ...base, context: { type: context.type, id: context.id }, index, track_ids: undefined });
   const lo = Math.max(0, index - 50), hi = Math.min(tracks.length, index + 450);
   return cmd('play', { ...base, track_ids: tracks.slice(lo, hi).map((t) => t.id), index: index - lo, context: context || undefined });
 }
 export function playContext(type, id, index = 0, title) {
-  const s = ps().state;
-  return cmd('play', { target_device_id: s?.active_device_id || ps().deviceId, context: { type, id, title }, index });
+  return cmd('play', { target_device_id: playTarget(), context: { type, id, title }, index });
 }
 export function playTrackNow(track) { return playTracks([track], 0); }
-export function transferTo(id) { return cmd('transfer', { target_device_id: id }); }
+export function transferTo(id) { setRemote(id); return cmd('transfer', { target_device_id: id }); }
 export async function resumeHere() {
   const me = ps().deviceId;
+  setRemote(null);
   await cmd('transfer', { target_device_id: me });
   return cmd('resume', { target_device_id: me });
 }
@@ -264,12 +282,35 @@ export async function resync() {
   try { const s = await get('/api/player/state'); applyState(s); } catch { /* offline */ }
 }
 
+// Each browser tab is its own device. Two tabs that shared one id would both think they are the active
+// device and play the same song twice, out of step. A Web Lock held for the life of the tab claims an id.
+const heldLocks = new Set();
+async function claim(id) {
+  if (!id) return false;
+  if (heldLocks.has(id)) return true;
+  const locks = typeof navigator !== 'undefined' && navigator.locks;
+  if (!locks || !locks.request) return true;
+  return new Promise((resolve) => {
+    locks.request(`gs.device.${id}`, { ifAvailable: true }, (lock) => {
+      if (!lock) { resolve(false); return undefined; }
+      heldLocks.add(id);
+      resolve(true);
+      return new Promise(() => {}); // keep the lock until the tab closes
+    }).catch(() => resolve(true));
+  });
+}
+async function pickDeviceId() {
+  for (const id of [SSget('gs.device'), LSget('gs.device')]) if (id && await claim(id)) return id;
+  return undefined;
+}
 async function register() {
   const g = guessDevice();
   const name = LSget('gs.devname') || g.name;
-  const id = LSget('gs.device') || undefined;
+  const id = ps().deviceId && heldLocks.has(ps().deviceId) ? ps().deviceId : await pickDeviceId();
   const r = await post('/api/devices/register', { id, name, type: g.type });
   const did = r.device_id || r.id;
+  if (did !== id) await claim(did);
+  SSset('gs.device', did);
   LSset('gs.device', did);
   playerStore.set({ deviceId: did, deviceName: r.name || name });
   return did;

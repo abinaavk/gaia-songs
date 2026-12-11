@@ -43,7 +43,15 @@ export default function TrackEditModal({ trackId, onClose, onSaved }) {
   };
   const act = async (a) => {
     setBusy(true);
-    try { await post(`/api/admin/tracks/${trackId}/${a}`); toast(`Track ${a} requested`, 'success'); onSaved && onSaved(); load(); } catch (e) { toastError(e); } finally { setBusy(false); }
+    try {
+      if (a === 'publish') {
+        if (!m.rights_confirmed) { toast('Tick the box that confirms you have the rights to publish this song.', 'error'); return; }
+        await patch(`/api/admin/tracks/${trackId}`, metaToBody(m));
+      }
+      await post(`/api/admin/tracks/${trackId}/${a}`);
+      toast(({ publish: 'Published', unpublish: 'Unpublished', reconvert: 'Converting again', restore: 'Restored' })[a] || 'Done', 'success');
+      onSaved && onSaved(); load();
+    } catch (e) { toastError(e); } finally { setBusy(false); }
   };
   const cover = async (e) => {
     const f = e.target.files[0];

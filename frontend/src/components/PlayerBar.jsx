@@ -34,8 +34,8 @@ export default function PlayerBar({ children }) {
   const rp = useStore(uiStore, (x) => x.rightPanel);
   const t = s?.track;
   const activeDev = s && (s.devices || []).find((d) => d.id === s.active_device_id);
-  const remote = s && s.active_device_id && s.active_device_id !== me;
   const orphan = s && t && (!s.active_device_id || (activeDev && activeDev.online === false));
+  const remote = s && s.active_device_id && s.active_device_id !== me && !orphan;
   return (
     <div className="bottom">
       {(remote || orphan || blocked) && (

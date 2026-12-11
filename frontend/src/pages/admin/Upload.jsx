@@ -3,7 +3,7 @@ import Icon from '../../components/Icon';
 import { get, post, patch } from '../../lib/api';
 import { bytes } from '../../lib/fmt';
 import { toast, toastError, announce } from '../../lib/stores';
-import { PageTitle, Field, StatusBadge, MetaForm, emptyMeta, metaFromTrack, metaToBody, getFirst, usePoll } from './common';
+import { PageTitle, Field, Check, StatusBadge, MetaForm, LICENCES, emptyMeta, metaFromTrack, metaToBody, getFirst, usePoll } from './common';
 import { uploadTrackCover } from './TrackEditModal';
 import { AUDIO_ACCEPT, cancelUpload, checkFile, fetchLimits, forgetFile, resumeStore, sendFile, useUploadGuard } from '../../lib/upload';
 
@@ -19,7 +19,15 @@ export default function Upload() {
   const ctrls = useRef({});
   const [over, setOver] = useState(false);
   const inputRef = useRef(null);
-  const [bulk, setBulk] = useState(emptyMeta());
+  const [bulk, setBulk] = useState(() => { try { return { ...emptyMeta(), ...JSON.parse(localStorage.getItem('gs.upload.batch') || '{}') }; } catch { return emptyMeta(); } });
+  const [autoPub, setAutoPub] = useState(() => localStorage.getItem('gs.upload.autopub') !== '0');
+  const batchRef = useRef({ bulk, autoPub });
+  batchRef.current = { bulk, autoPub };
+  useEffect(() => {
+    const keep = { licence: bulk.licence, licence_other: bulk.licence_other, credit_text: bulk.credit_text, rights_holder: bulk.rights_holder, rights_confirmed: bulk.rights_confirmed };
+    try { localStorage.setItem('gs.upload.batch', JSON.stringify(keep)); localStorage.setItem('gs.upload.autopub', autoPub ? '1' : '0'); } catch { /* ignore */ }
+  }, [bulk, autoPub]);
+  const willPublish = autoPub && bulk.rights_confirmed;
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -42,9 +50,11 @@ export default function Upload() {
         onUploadId: (uploadId) => upd(key, { uploadId }),
         onProgress: (sent) => upd(key, { sent }),
       });
-      const r = await post(`${BASE}/${id}/complete`, {}, { signal: ac.signal });
+      const { bulk: b, autoPub: ap } = batchRef.current;
+      const body = { ...metaToBody(b, { skipEmpty: true }), publish: !!(ap && b.rights_confirmed) };
+      const r = await post(`${BASE}/${id}/complete`, body, { signal: ac.signal });
       forgetFile(file);
-      upd(key, { status: 'processing', sent: file.size, jobId: r.job_id, trackId: r.track_id, jobStatus: 'queued', meta: { ...emptyMeta(), title: file.name.replace(/\.[^.]+$/, '') } });
+      upd(key, { status: 'processing', sent: file.size, jobId: r.job_id, trackId: r.track_id, jobStatus: 'queued', autoPublish: body.publish, meta: { ...emptyMeta(), title: file.name.replace(/\.[^.]+$/, '') } });
       announce(`${file.name} uploaded, processing`);
     } catch (e) {
       if (e.name === 'AbortError') return;
@@ -98,7 +108,7 @@ export default function Upload() {
         if (!j) continue;
         const st = String(j.state || j.status || '').toLowerCase();
         const patchObj = { jobStatus: st, jobProgress: j.progress };
-        if (DONE.includes(st)) patchObj.status = 'done';
+        if (DONE.includes(st)) { patchObj.status = 'done'; if (j.result && j.result.status === 'published') patchObj.published = true; }
         else if (FAIL.includes(st)) { patchObj.status = 'error'; patchObj.error = j.error || 'Processing failed'; }
         upd(i.key, patchObj);
         if (patchObj.status === 'done' && i.trackId && !find(i.key).dirty) {
@@ -116,8 +126,20 @@ export default function Upload() {
   const save = async (i) => {
     try { await patch(`/api/admin/tracks/${i.trackId}`, metaToBody(i.meta)); toast('Saved', 'success'); } catch (e) { toastError(e); }
   };
+  // Publishing needs confirmed rights. Use the file's own answer if it was edited, else the batch answer.
+  const rightsFor = (i) => {
+    const m = i.dirty && i.meta ? i.meta : bulk;
+    return { licence: m.licence === 'Other' ? (m.licence_other || 'Other') : m.licence, credit_text: m.credit_text, rights_holder: m.rights_holder, rights_confirmed: !!m.rights_confirmed };
+  };
+  const publishOne = async (i) => {
+    const r = rightsFor(i);
+    if (!r.rights_confirmed) { const e = new Error('Tick the box that confirms you have the rights to publish this song.'); e.code = 'rights_required'; throw e; }
+    if (i.dirty && i.meta) await patch(`/api/admin/tracks/${i.trackId}`, metaToBody(i.meta));
+    await post(`/api/admin/tracks/${i.trackId}/publish`, r);
+    upd(i.key, { published: true, dirty: false, error: null });
+  };
   const publish = async (i) => {
-    try { await post(`/api/admin/tracks/${i.trackId}/publish`); upd(i.key, { published: true }); toast('Published', 'success'); } catch (e) { toastError(e); }
+    try { await publishOne(i); toast('Published', 'success'); } catch (e) { upd(i.key, { error: e.message, open: true }); toastError(e); }
   };
   const cover = async (i, e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -137,13 +159,16 @@ export default function Upload() {
     toast(`Applied to ${ok} of ${withTrack.length} files`, ok ? 'success' : 'error');
   };
   const publishAll = async () => {
+    const todo = withTrack.filter((x) => x.status === 'done' && !x.published);
+    if (!todo.length) { toast('Nothing to publish yet. Songs can be published once they finish processing.'); return; }
     setBusy(true);
-    let ok = 0;
-    for (const i of withTrack.filter((x) => x.status === 'done' && !x.published)) {
-      try { await post(`/api/admin/tracks/${i.trackId}/publish`); upd(i.key, { published: true }); ok++; } catch (e) { toastError(e); }
+    let ok = 0, firstErr = null;
+    for (const i of todo) {
+      try { await publishOne(i); ok++; } catch (e) { firstErr = firstErr || e; upd(i.key, { error: e.message }); }
     }
     setBusy(false);
-    toast(`Published ${ok} tracks`, 'success');
+    if (ok === todo.length) toast(`Published ${ok} ${ok === 1 ? 'song' : 'songs'}`, 'success');
+    else toast(`Published ${ok} of ${todo.length}. ${firstErr ? firstErr.message : ''}`, 'error');
   };
   const importFolder = async (e) => {
     e.preventDefault();
@@ -168,13 +193,19 @@ export default function Upload() {
           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} onClick={(e) => e.stopPropagation()} />
       </div>
 
-      <div className="adm-two" style={{ marginTop: 16 }}>
-        <form className="card" onSubmit={importFolder}>
-          <h3 style={{ marginBottom: 8 }}>Import folder</h3>
-          <Field label="Server folder path" hint="A folder on the server that contains audio files"><input className="input" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/music/incoming" data-testid="import-folder-input" /></Field>
-          <button className="btn btn-primary" type="submit" disabled={!folder.trim()}>Import folder</button>
-        </form>
-      </div>
+      <section className="card up-batch" aria-label="Details for these uploads" style={{ marginTop: 16 }}>
+        <h3 style={{ marginBottom: 4 }}>Details for these uploads</h3>
+        <p className="muted" style={{ marginTop: 0 }}>Filled in once, used for every song you add. Leave a field blank to keep what the file says.</p>
+        <BatchForm m={bulk} set={(p) => setBulk((b) => ({ ...b, ...p }))} />
+        <div className="up-pub">
+          <Check label="Publish each song as soon as it is ready" checked={autoPub} onChange={setAutoPub} testid="upload-autopublish" />
+          <p className={`muted up-pub-note ${autoPub && !bulk.rights_confirmed ? 'warn' : ''}`} role="status">
+            {willPublish ? 'Songs go live for everyone when processing finishes.'
+              : autoPub ? 'Tick the rights box above, or songs stay as drafts that only admins can see.'
+                : 'Songs stay as drafts until you publish them.'}
+          </p>
+        </div>
+      </section>
 
       <h3 className="h-sec">Files {items.length > 0 && <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}>({items.length})</span>}</h3>
       {!items.length && <p className="muted">No files yet. Added files appear here with their progress.</p>}
@@ -224,17 +255,45 @@ export default function Upload() {
       </div>
 
       {withTrack.length > 0 && (
-        <section className="card" style={{ marginTop: 16 }} aria-label="Apply to all">
-          <h3 style={{ marginBottom: 4 }}>Apply to all ({withTrack.length} files)</h3>
-          <p className="muted" style={{ marginTop: 0 }}>Only fields you fill in are applied (for example album, artist, year and rights). Title and track number are usually best left blank.</p>
-          <MetaForm m={bulk} set={(p) => setBulk((b) => ({ ...b, ...p }))} bulk />
-          <div className="row wrap" style={{ marginTop: 12 }}>
-            <span className="spacer" />
-            <button className="btn" disabled={busy} onClick={applyAll} data-testid="bulk-apply">Apply to all</button>
-            <button className="btn btn-primary" disabled={busy} onClick={publishAll}>Publish all finished</button>
-          </div>
-        </section>
+        <div className="row wrap up-bulk" style={{ marginTop: 16 }} aria-label="Apply to all">
+          <span className="muted">{withTrack.length} {withTrack.length === 1 ? 'song' : 'songs'} uploaded</span>
+          <span className="spacer" />
+          <button className="btn" disabled={busy} onClick={applyAll} data-testid="bulk-apply">Apply details to all</button>
+          <button className="btn btn-primary" disabled={busy} onClick={publishAll} data-testid="publish-all">Publish all finished</button>
+        </div>
       )}
+
+      <details className="card" style={{ marginTop: 24 }}>
+        <summary>Import a folder that is already on the server</summary>
+        <form onSubmit={importFolder} style={{ marginTop: 12 }}>
+          <Field label="Server folder path" hint="A folder on the server that contains audio files"><input className="input" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/music/incoming" data-testid="import-folder-input" /></Field>
+          <button className="btn btn-primary" type="submit" disabled={!folder.trim()}>Import folder</button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
+function BatchForm({ m, set }) {
+  const f = (k) => ({ value: m[k] ?? '', onChange: (e) => set({ [k]: e.target.value }) });
+  return (
+    <div className="adm-meta">
+      <div className="form-grid">
+        <Field label="Artist" hint="Blank: from each file"><input className="input" {...f('artist')} /></Field>
+        <Field label="Album" hint="Blank: from each file"><input className="input" {...f('album')} /></Field>
+        <Field label="Year"><input className="input" type="number" min="0" max="2100" {...f('year')} /></Field>
+        <Field label="Genres" hint="Comma separated"><input className="input" {...f('genres')} /></Field>
+        <Field label="Licence">
+          <select className="select" {...f('licence')}>
+            <option value="">Not specified</option>
+            {LICENCES.map((l) => <option key={l} value={l}>{l}</option>)}
+          </select>
+        </Field>
+        {m.licence === 'Other' && <Field label="Licence (free text)"><input className="input" {...f('licence_other')} /></Field>}
+        <Field label="Credit"><input className="input" {...f('credit_text')} placeholder="Shown with the song" /></Field>
+        <Field label="Rights holder"><input className="input" {...f('rights_holder')} /></Field>
+      </div>
+      <Check label="I confirm we have the rights to publish these songs" checked={m.rights_confirmed} onChange={(v) => set({ rights_confirmed: v })} testid="upload-rights" />
     </div>
   );
 }

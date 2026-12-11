@@ -15,7 +15,7 @@ const STATUSES = ['', 'published', 'unpublished', 'processing', 'draft', 'failed
 
 export default function Tracks() {
   const [sp, setSp] = useSearchParams();
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(() => sp.get('status') || '');
   const [q, setQ, dq] = useDebouncedState('');
   const [offset, setOffset] = useState(0);
   const [sel, setSel] = useState(new Set());
@@ -26,10 +26,26 @@ export default function Tracks() {
 
   const setEdit = (id) => { const n = new URLSearchParams(sp); if (id) n.set('edit', id); else n.delete('edit'); setSp(n, { replace: true }); };
   const run = async (fn, okMsg) => { try { await fn(); toast(okMsg, 'success'); setSel(new Set()); state.reload(); } catch (e) { toastError(e); } };
-  const bulk = (action) => run(() => post('/api/admin/tracks/bulk', { ids: [...sel], action }), `Bulk ${action} done`);
-  const one = (t, action) => (action === 'delete'
-    ? run(() => del(`/api/admin/tracks/${t.id}`), 'Track deleted')
-    : run(() => post(`/api/admin/tracks/${t.id}/${action}`), `Track ${action} done`));
+  const bulk = async (action) => {
+    const verb = ({ publish: 'Published', unpublish: 'Unpublished', delete: 'Deleted', restore: 'Restored', reconvert: 'Converting again' })[action] || 'Done';
+    try {
+      const r = await post('/api/admin/tracks/bulk', { ids: [...sel], action });
+      const ok = (r && r.ok ? r.ok.length : sel.size), failed = (r && r.failed) || [];
+      if (!failed.length) toast(`${verb}: ${ok} ${ok === 1 ? 'song' : 'songs'}`, 'success');
+      else {
+        const why = failed.some((f) => f.error === 'rights_required') ? ' Some songs need their rights confirmed first: open Edit on each one.' : ` ${failed[0].message || ''}`;
+        toast(`${verb} ${ok} of ${ok + failed.length}.${why}`, 'error');
+      }
+      setSel(new Set()); state.reload();
+    } catch (e) { toastError(e); }
+  };
+  const DONE_MSG = { publish: 'Published', unpublish: 'Unpublished', reconvert: 'Converting again', restore: 'Restored' };
+  const one = async (t, action) => {
+    if (action === 'delete') return run(() => del(`/api/admin/tracks/${t.id}`), 'Track deleted');
+    try { await post(`/api/admin/tracks/${t.id}/${action}`); toast(DONE_MSG[action] || 'Done', 'success'); state.reload(); } catch (e) {
+      if (e.code === 'rights_required') { toast('Confirm the rights for this song, then publish it here.', 'error'); setEdit(t.id); } else toastError(e);
+    }
+  };
 
   return (
     <div>
