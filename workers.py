@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 import logging
+import os
+import queue
 import re
 import shutil
 import subprocess
@@ -36,6 +38,59 @@ def _bin(c, name):
 
 def run(cmd, timeout=600, capture=True):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+STALL_S = 120          # ffmpeg that reports no progress for this long is stopped
+JOB_STALE_S = 180      # a running job with no sign of life for this long is recovered
+MAX_ATTEMPTS = 3
+
+
+def run_progress(cmd, duration_ms=None, on_progress=None, timeout=1800, stall=STALL_S):
+    """Run an ffmpeg command, reporting 0..1 through on_progress, and stop it if it stops moving.
+
+    ffmpeg must not write its output to stdout: progress lines arrive there.
+    """
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    lines: queue.Queue = queue.Queue()
+    err = []
+    threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True).start()
+
+    def _read():
+        for ln in p.stdout:
+            lines.put(ln)
+        lines.put(None)
+
+    threading.Thread(target=_read, daemon=True).start()
+    start = last = time.time()
+    total_us = (duration_ms or 0) * 1000
+    try:
+        while True:
+            try:
+                ln = lines.get(timeout=2)
+            except queue.Empty:
+                ln = b""
+            t = time.time()
+            if ln is None:
+                break
+            if ln:
+                last = t
+                if ln.startswith((b"out_time_us=", b"out_time_ms=")) and total_us and on_progress:
+                    try:
+                        on_progress(min(1.0, max(0.0, int(ln.split(b"=", 1)[1]) / total_us)))
+                    except ValueError:
+                        pass
+            if t - last > stall:
+                raise RuntimeError(f"ffmpeg stopped responding (no progress for {stall} s)")
+            if t - start > timeout:
+                raise RuntimeError(f"ffmpeg took longer than {timeout} s")
+        rc = p.wait(timeout=30)
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    stderr = err[0] if err else b""
+    return subprocess.CompletedProcess(cmd, rc, b"", stderr)
 
 
 def probe(c, path) -> dict:
@@ -116,9 +171,10 @@ def audio_hash(c, src) -> str | None:
         return None
 
 
-def measure_loudness(c, src):
+def measure_loudness(c, src, duration_ms=None, on_progress=None):
     try:
-        r = run([_bin(c, "ffmpeg"), "-nostdin", "-hide_banner", "-nostats", "-i", str(src), "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"], timeout=900)
+        r = run_progress([_bin(c, "ffmpeg"), "-nostdin", "-hide_banner", "-i", str(src), "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", os.devnull],
+                         duration_ms, on_progress, timeout=900)
         m = re.search(rb"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr, re.S)
         if not m:
             return None
@@ -129,7 +185,7 @@ def measure_loudness(c, src):
         return None
 
 
-def convert_audio(c, src, dst, codec, bitrate_k=256):
+def convert_audio(c, src, dst, codec, bitrate_k=256, duration_ms=None, on_progress=None):
     cmd = [_bin(c, "ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn", "-map_metadata", "-1"]
     if codec == "aac":
         cmd += ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", f"{bitrate_k}k", "-movflags", "+faststart"]
@@ -140,7 +196,7 @@ def convert_audio(c, src, dst, codec, bitrate_k=256):
     else:
         raise ValueError(codec)
     cmd.append(str(dst))
-    r = run(cmd, timeout=1800)
+    r = run_progress(cmd, duration_ms, on_progress, timeout=1800)
     if r.returncode != 0 or not Path(dst).exists():
         raise RuntimeError("ffmpeg convert failed: " + r.stderr.decode(errors="replace")[-300:])
 
@@ -429,22 +485,57 @@ def _fail_track(gs, tid, msg):
     d.x("UPDATE submissions SET status='failed', note=? WHERE track_id=? AND status='processing'", (msg[:300], tid))
 
 
+def job_reporter(gs, job):
+    """Return report(stage, progress) that records what a job is doing, at most about once a second."""
+    state = {"t": 0.0, "stage": None, "t0": time.time()}
+
+    def report(stage, progress=None, force=False):
+        t = time.time()
+        if stage != state["stage"]:
+            if state["stage"]:
+                log.info("job %s: %s took %.1f s", job["id"], state["stage"], t - state["t0"])
+            state["stage"], state["t0"], force = stage, t, True
+        if not force and t - state["t"] < 1.0:
+            return
+        state["t"] = t
+        try:
+            gs.db.x("UPDATE upload_jobs SET stage=?, progress=?, heartbeat_at=? WHERE id=?",
+                    (stage, None if progress is None else round(progress, 3), t, job["id"]))
+        except Exception as e:   # progress is best effort; never fail a job over it
+            log.debug("progress update failed: %s", e)
+
+    return report
+
+
+def _span(report, stage, lo, hi):
+    return lambda f: report(stage, lo + (hi - lo) * f)
+
+
+# Errors where the uploaded file is useless, so it is not kept for a retry.
+_DROP_SOURCE = {"duplicate", "unsupported", "unsupported_format", "too_long", "invalid_audio", "unsupported_type", "source_missing"}
+
+
 def run_ingest(gs, job) -> dict:
     c, d = gs.cfg, gs.db
     p = jload(job["payload"], {})
     tid = job["track_id"]
     src = Path(p["src"])
     external = p.get("external", False)
+    report = job_reporter(gs, job)
     try:
         if not src.exists():
-            raise ApiError(410, "source_missing", "Uploaded file is gone.")
+            raise ApiError(410, "source_missing", "The uploaded file is gone. Upload it again.")
+        report("Checking the file", 0.02)
         info = validate_audio(c, src, p.get("filename", src.name))
+        dur = info.get("duration_ms")
+        report("Checking for duplicates", 0.05)
         ahash = audio_hash(c, src)
         if ahash:
             dup = d.one("SELECT id FROM tracks WHERE audio_hash=? AND id!=? AND deleted_at IS NULL AND status!='failed'", (ahash, tid))
             if dup:
                 raise ApiError(409, "duplicate", f"Same audio already exists as track {dup['id']}.", track_id=dup["id"])
-        lufs = measure_loudness(c, src)
+        report("Measuring loudness", 0.10)
+        lufs = measure_loudness(c, src, dur, _span(report, "Measuring loudness", 0.10, 0.30))
         settings = core.get_settings(d)
         meta = tags_to_meta(info["tags"], p.get("filename", ""))
         user_meta = {k: v for k, v in (p.get("meta") or {}).items() if v not in (None, "", [])}
@@ -471,7 +562,8 @@ def run_ingest(gs, job) -> dict:
             cover_bytes = f.read_bytes() if f.exists() else None
         folder = lib_dir(c, tid)
         main = folder / "main.m4a"
-        convert_audio(c, src, main, "aac", int(settings.get("aac_bitrate_k") or 256))
+        report("Converting", 0.30)
+        convert_audio(c, src, main, "aac", int(settings.get("aac_bitrate_k") or 256), dur, _span(report, "Converting", 0.30, 0.85))
         names = meta.get("artists") or ([meta["artist"]] if meta.get("artist") else [])
         if isinstance(meta.get("artist"), str) and not meta.get("artists"):
             names = [x.strip() for x in meta["artist"].split(";") if x.strip()]
@@ -488,7 +580,8 @@ def run_ingest(gs, job) -> dict:
             if settings.get(flag):
                 out = folder / ("alt" + fext)
                 try:
-                    convert_audio(c, best_src if best_src.exists() else main, out, codec, 160)
+                    report(f"Making a {kind.upper()} copy", 0.86)
+                    convert_audio(c, best_src if best_src.exists() else main, out, codec, 160, dur, _span(report, f"Making a {kind.upper()} copy", 0.86, 0.95))
                     files.append((kind, None, out, mime, codec, None))
                 except Exception as e:
                     log.warning("optional %s failed: %s", kind, e)
@@ -499,6 +592,7 @@ def run_ingest(gs, job) -> dict:
         if not external and src.exists():
             src.unlink(missing_ok=True)
         after = p.get("after", "draft")
+        report("Saving", 0.97)
         with d.tx():
             d.x("""UPDATE tracks SET duration_ms=?, codec=?, bitrate=?, sample_rate=?, channels=?, audio_hash=?, loudness_lufs=?,
                    replay_gain=?, cover_id=?, status=?, updated_at=? WHERE id=?""",
@@ -516,7 +610,8 @@ def run_ingest(gs, job) -> dict:
     except Exception as e:
         msg = e.message if isinstance(e, ApiError) else str(e)
         _fail_track(gs, tid, msg)
-        if not external and src.exists():
+        # Keep the upload so the job can be retried, unless the file itself is the problem.
+        if not external and src.exists() and isinstance(e, ApiError) and e.code in _DROP_SOURCE:
             src.unlink(missing_ok=True)
         raise
 
@@ -660,6 +755,10 @@ class JobQueue:
         self.wake = threading.Event()
         self.stop_flag = threading.Event()
         self.threads = []
+        self.active: set[int] = set()        # job ids running in this process
+        self._lock = threading.Lock()
+        self._last_check = 0.0
+        self._last_clean = 0.0
 
     def enqueue(self, kind, payload, user_id=None, track_id=None) -> int:
         t = now()
@@ -670,7 +769,14 @@ class JobQueue:
 
     def start(self):
         # persisted queue: anything left running by a crash goes back to queued
-        self.gs.db.x("UPDATE upload_jobs SET state='queued' WHERE state='running'")
+        n = self.gs.db.x("UPDATE upload_jobs SET state='queued', stage=NULL, progress=NULL WHERE state='running'").rowcount
+        if n:
+            log.warning("requeued %d job(s) that were running when the server stopped", n)
+        waiting = self.gs.db.one("SELECT COUNT(*) c FROM upload_jobs WHERE state='queued'")["c"]
+        c = self.gs.cfg
+        if not c.ffmpeg:
+            log.error("ffmpeg not found: uploads cannot be processed. Install ffmpeg or set GSONGS_FFMPEG.")
+        log.info("job queue started: %d worker(s), %d job(s) waiting, ffmpeg=%s", self.n, waiting, c.ffmpeg or "MISSING")
         for i in range(self.n):
             th = threading.Thread(target=self._loop, name=f"gs-worker-{i}", daemon=True)
             th.start()
@@ -688,32 +794,104 @@ class JobQueue:
                 log.exception("worker loop error")
                 did = False
             if not did:
+                try:
+                    self.recover_stalled()
+                except Exception:
+                    log.exception("stalled job check failed")
                 self.wake.wait(1.0)
                 self.wake.clear()
 
+    def is_stalled(self, r, t=None) -> bool:
+        """A running job that no worker in this process owns and that has shown no sign of life for a while."""
+        if r["state"] != "running" or r["id"] in self.active:
+            return False
+        seen = _col(r, "heartbeat_at") or r["updated_at"]
+        return (t or now()) - seen > JOB_STALE_S
+
+    def recover_stalled(self, force=False) -> int:
+        """Requeue (or give up on) jobs whose worker died. Runs at most every 30 s unless forced."""
+        t = now()
+        with self._lock:
+            if not force and t - self._last_check < 30:
+                return 0
+            self._last_check = t
+        d, n = self.gs.db, 0
+        for r in d.q("SELECT * FROM upload_jobs WHERE state='running'"):
+            if not self.is_stalled(r, t):
+                continue
+            p = jload(r["payload"], {})
+            src_ok = r["kind"] != "ingest" or (p.get("src") and Path(p["src"]).exists())
+            if r["attempts"] < MAX_ATTEMPTS and src_ok:
+                d.x("UPDATE upload_jobs SET state='queued', stage=NULL, progress=NULL, updated_at=? WHERE id=? AND state='running'", (t, r["id"]))
+                log.warning("job %s (%s) stopped making progress during '%s'; trying again (attempt %d of %d)",
+                            r["id"], r["kind"], _col(r, "stage") or "start", r["attempts"] + 1, MAX_ATTEMPTS)
+                self.wake.set()
+            else:
+                msg = ("Processing stopped before it finished, several times. The server may be short of memory or ffmpeg may be "
+                       "failing on this file. Check the server log, then retry it from Jobs.") if src_ok else \
+                      "Processing stopped and the uploaded file is gone. Upload it again."
+                d.x("UPDATE upload_jobs SET state='failed', error=?, updated_at=? WHERE id=? AND state='running'", (msg, t, r["id"]))
+                if r["track_id"] and r["kind"] in ("ingest", "import_url"):
+                    _fail_track(self.gs, r["track_id"], msg)
+                log.error("job %s (%s) gave up after %d attempts: %s", r["id"], r["kind"], r["attempts"], msg)
+            n += 1
+        if t - self._last_clean > 3600:
+            self._last_clean = t
+            self.drop_old_sources(t)
+        return n
+
+    def drop_old_sources(self, t=None, keep_days=7) -> int:
+        """Uploads kept for retrying a failed job are deleted after a week."""
+        t, n = t or now(), 0
+        for r in self.gs.db.q("SELECT payload FROM upload_jobs WHERE kind='ingest' AND state IN ('failed','cancelled') AND updated_at<?",
+                              (t - keep_days * 86400,)):
+            p = jload(r["payload"], {})
+            if p.get("src") and not p.get("external"):
+                f = Path(p["src"])
+                if f.exists():
+                    f.unlink(missing_ok=True)
+                    n += 1
+        if n:
+            log.info("deleted %d upload(s) of failed jobs older than %d days", n, keep_days)
+        return n
+
     def run_one(self) -> bool:
         d = self.gs.db
-        rows = d.q("""UPDATE upload_jobs SET state='running', attempts=attempts+1, updated_at=?
-                      WHERE id=(SELECT id FROM upload_jobs WHERE state='queued' ORDER BY id LIMIT 1) RETURNING *""", (now(),))
+        rows = d.q("""UPDATE upload_jobs SET state='running', attempts=attempts+1, stage=NULL, progress=0, heartbeat_at=?, updated_at=?
+                      WHERE id=(SELECT id FROM upload_jobs WHERE state='queued' ORDER BY id LIMIT 1) RETURNING *""", (now(), now()))
         if not rows:
             return False
         job = rows[0]
+        name = jload(job["payload"], {}).get("filename") or ""
+        log.info("job %s (%s%s) started, attempt %d", job["id"], job["kind"], f", {name}" if name else "", job["attempts"])
+        t0 = time.time()
         h = HANDLERS.get(job["kind"])
+        with self._lock:
+            self.active.add(job["id"])
         try:
             if not h:
                 raise RuntimeError("unknown job kind")
             res = h(self.gs, job)
             cur = d.one("SELECT state FROM upload_jobs WHERE id=?", (job["id"],))
             if cur and cur["state"] == "cancelled":
+                log.info("job %s was cancelled while it ran", job["id"])
                 return True
-            d.x("UPDATE upload_jobs SET state='done', result=?, error=NULL, updated_at=? WHERE id=?", (jdump(res or {}), now(), job["id"]))
+            _retry_db(lambda: d.x("UPDATE upload_jobs SET state='done', result=?, error=NULL, stage=NULL, progress=1, heartbeat_at=?, updated_at=? WHERE id=?",
+                                  (jdump(res or {}), now(), now(), job["id"])))
+            log.info("job %s done in %.1f s%s", job["id"], time.time() - t0,
+                     f" (track {res.get('track_id')} is {res.get('status')})" if isinstance(res, dict) and res.get("status") else "")
         except Exception as e:
             msg = e.message if isinstance(e, ApiError) else f"{type(e).__name__}: {e}"
-            if not isinstance(e, ApiError):
-                log.exception("job %s failed", job["id"])
+            if isinstance(e, ApiError):
+                log.warning("job %s failed after %.1f s: %s", job["id"], time.time() - t0, msg)
+            else:
+                log.exception("job %s failed after %.1f s", job["id"], time.time() - t0)
             extra = getattr(e, "extra", {}) if isinstance(e, ApiError) else {}
-            d.x("UPDATE upload_jobs SET state='failed', error=?, result=?, updated_at=? WHERE id=?",
-                (msg[:500], jdump(extra), now(), job["id"]))
+            _retry_db(lambda: d.x("UPDATE upload_jobs SET state='failed', error=?, result=?, stage=NULL, updated_at=? WHERE id=?",
+                                  (msg[:500], jdump(extra), now(), job["id"])))
+        finally:
+            with self._lock:
+                self.active.discard(job["id"])
         return True
 
     def run_all(self, limit=1000):
@@ -735,6 +913,29 @@ class JobQueue:
         return "timeout"
 
 
-def job_out(r) -> dict:
+def _col(r, k):
+    try:
+        return r[k]
+    except (IndexError, KeyError):
+        return None
+
+
+def _retry_db(fn, tries=5):
+    """Writing the final job state must not be lost to a briefly locked database."""
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception as e:
+            if i == tries - 1 or "locked" not in str(e).lower():
+                raise
+            log.warning("database busy while saving a job result; retrying")
+            time.sleep(1 + i)
+
+
+def job_out(r, queue_=None) -> dict:
+    seen = _col(r, "heartbeat_at") or r["updated_at"]
+    quiet = now() - seen if r["state"] == "running" else 0
+    stalled = queue_.is_stalled(r) if queue_ is not None else quiet > JOB_STALE_S
     return {"id": r["id"], "kind": r["kind"], "state": r["state"], "track_id": r["track_id"], "error": r["error"],
-            "result": jload(r["result"], {}), "attempts": r["attempts"], "created_at": r["created_at"], "updated_at": r["updated_at"]}
+            "result": jload(r["result"], {}), "attempts": r["attempts"], "created_at": r["created_at"], "updated_at": r["updated_at"],
+            "stage": _col(r, "stage"), "progress": _col(r, "progress"), "quiet_s": round(quiet), "stalled": bool(stalled)}

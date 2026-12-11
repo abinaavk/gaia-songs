@@ -77,3 +77,14 @@
 .adm-settings { display: grid; gap: 16px; max-width: 760px; }
 .adm-settings h3 { margin: 0 0 12px; }
 .adm-settings .check { margin: 6px 0; }
+
+/* Upload: make the missing rights confirmation hard to miss */
+.up-batch.warn { border-color: var(--warn); }
+.up-rights { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; }
+.up-rights.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.up-stage { font-variant-numeric: tabular-nums; }
+.up-draft-note { font-size: 13px; }
+.progress.indeterminate > i { width: 30% !important; animation: up-slide 1.4s ease-in-out infinite; }
+@keyframes up-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .progress.indeterminate > i { animation: none; } }
+[data-theme=light] .up-batch.warn, [data-theme=light] .up-rights.warn { border-color: #a16207; }

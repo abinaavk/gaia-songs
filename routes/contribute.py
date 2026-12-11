@@ -2,7 +2,7 @@
 Review (list/edit/approve/reject) lives in routes/admin.py."""
 from __future__ import annotations
 
-from flask import Blueprint, g, jsonify, request
+from flask import current_app, Blueprint, g, jsonify, request
 
 import core
 import workers
@@ -102,7 +102,7 @@ def job(jid):
     r = d.one("SELECT * FROM upload_jobs WHERE id=?", (jid,))
     if not r or (r["user_id"] != g.user["id"] and not is_admin()):
         raise ApiError(404, "not_found", "Job not found.")
-    out = workers.job_out(r)
+    out = workers.job_out(r, getattr(current_app.extensions["gs"], "jobs", None))
     p = jload(r["payload"], {})
     out["filename"] = p.get("filename")
     sub = d.one("SELECT id,status,note FROM submissions WHERE job_id=?", (jid,))

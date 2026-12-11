@@ -6,7 +6,7 @@ import os
 import secrets
 from pathlib import Path
 
-from flask import Blueprint, g, jsonify, request
+from flask import current_app, Blueprint, g, jsonify, request
 
 import auth
 import core
@@ -365,7 +365,7 @@ def upload_complete(up):
 
 # =========================================================================== jobs
 def _job_out(d, r):
-    out = workers.job_out(r)
+    out = workers.job_out(r, getattr(current_app.extensions["gs"], "jobs", None))
     p = jload(r["payload"], {})
     out["filename"] = p.get("filename") or p.get("url")
     out["user_id"] = r["user_id"]
@@ -395,13 +395,13 @@ def _job(d, jid):
 def job_retry(jid):
     d = db()
     j = _job(d, jid)
-    if j["state"] not in ("failed", "cancelled"):
-        raise ApiError(409, "bad_state", f"Only failed or cancelled jobs can be retried (job is {j['state']}).")
+    if not (j["state"] in ("failed", "cancelled") or gs().jobs.is_stalled(j)):
+        raise ApiError(409, "bad_state", f"Only failed, cancelled or stuck jobs can be retried (job is {j['state']}).")
     p = jload(j["payload"], {})
     if j["kind"] == "ingest" and not (p.get("src") and Path(p["src"]).exists()):
         raise ApiError(409, "source_missing", "The uploaded file is gone; upload it again.")
     with d.tx():
-        d.x("UPDATE upload_jobs SET state='queued', error=NULL, result=NULL, updated_at=? WHERE id=?", (now(), jid))
+        d.x("UPDATE upload_jobs SET state='queued', error=NULL, result=NULL, stage=NULL, progress=NULL, updated_at=? WHERE id=?", (now(), jid))
         if j["track_id"] and j["kind"] in ("ingest", "import_url"):
             d.x("UPDATE tracks SET status='processing', updated_at=? WHERE id=? AND status='failed'", (now(), j["track_id"]))
             d.x("UPDATE submissions SET status='processing', note='' WHERE track_id=? AND status='failed'", (j["track_id"],))
@@ -424,7 +424,7 @@ def job_cancel(jid):
             d.x("UPDATE submissions SET status='failed', note='Cancelled by an administrator.' WHERE track_id=? AND status='processing'", (j["track_id"],))
         _audit("job.cancel", jid, kind=j["kind"])
     p = jload(j["payload"], {})
-    if j["kind"] == "ingest" and not p.get("external") and j["state"] == "queued" and p.get("src"):
+    if j["kind"] == "ingest" and not p.get("external") and j["state"] in ("queued", "failed") and p.get("src"):
         Path(p["src"]).unlink(missing_ok=True)
     return jsonify(_job_out(d, _job(d, jid)))
 
