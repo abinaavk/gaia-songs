@@ -10,7 +10,7 @@ import { Confirm } from '../components/Modal';
 import './pages.css';
 
 const CAPS = [[256, '256 MB'], [512, '512 MB'], [1024, '1 GB'], [2048, '2 GB'], [5120, '5 GB'], [10240, '10 GB']];
-const QUALITIES = [['original', 'Original (lossless / source)'], ['high', 'High'], ['normal', 'Normal'], ['low', 'Low (saves data)']];
+const QUALITIES = [['auto', 'Auto (saves data on mobile networks)'], ['original', 'Original (lossless / source)'], ['high', 'High'], ['normal', 'Normal'], ['low', 'Low (saves data)']];
 
 function Section({ id, title, children }) {
   return (

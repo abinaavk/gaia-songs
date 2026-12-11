@@ -109,6 +109,7 @@ def square_crop(data: bytes) -> bytes:
         im = Image.open(io.BytesIO(data))
         if im.format not in ("JPEG", "PNG", "WEBP", "GIF", "BMP"):
             raise ApiError(415, "invalid_image", "Unsupported image format.")
+        workers.shrink_on_load(im)
         im.load()
     except ApiError:
         raise
@@ -117,6 +118,7 @@ def square_crop(data: bytes) -> bytes:
     im = im.convert("RGB")
     s = min(im.size)
     im = im.crop(((im.width - s) // 2, (im.height - s) // 2, (im.width - s) // 2 + s, (im.height - s) // 2 + s))
+    im.thumbnail((workers.DECODE_MAX, workers.DECODE_MAX), Image.LANCZOS)   # nothing larger is ever served
     out = io.BytesIO()
     im.save(out, "JPEG", quality=92)
     return out.getvalue()

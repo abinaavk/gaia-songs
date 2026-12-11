@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow SemVer.
 
+## [Unreleased]
+
+### Added
+- Contributors can upload several songs at once, by drag and drop or the phone's file picker. Each file is sent in resumable 5 MB chunks that start right away, survive dropped connections and continue after a page reload. Title and artist are optional per file; album, genres and rights apply to the whole batch.
+- Shared chunked upload API at `/api/uploads` for every signed-in user, plus `POST /api/contribute/uploads/<id>/complete`.
+- Files are checked for type and size before uploading, and the screen stays awake while uploads run.
+- "Auto" streaming quality: Low with Data Saver or a slow link, Normal on mobile data, High otherwise.
+- Phone gestures: swipe the mini player left or right to change track and up to open the full player; swipe down to close it.
+
+### Changed
+- Upload chunks are streamed to disk in small pieces instead of being read into memory whole, with per-chunk and per-user limits.
+- Large cover images are decoded at reduced size, so a 50 megapixel JPEG no longer needs hundreds of MB of RAM.
+- Offline downloads stream straight into browser storage, and at most four offline songs are kept unpacked in memory at once.
+- The per-track transcode locks no longer grow forever.
+
 ## [1.0.0] - 2026-12-10
 Initial release.
 

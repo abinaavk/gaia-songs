@@ -38,3 +38,20 @@
   .adm-check { min-height: 44px; }
 }
 .form-grid .span-all { grid-column: 1 / -1; }
+
+/* Contribute page: one row per file, stacked table on phones */
+.contrib-files { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.contrib-file { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.contrib-names { margin-top: 8px; }
+.contrib-submit { flex-wrap: wrap; gap: 8px; }
+@media (pointer: coarse) { .hide-touch { display: none; } }
+@media (max-width: 700px) {
+  .contrib-file .adm-actions { width: 100%; }
+  .contrib-file .adm-actions .btn { min-height: 40px; flex: 1 1 auto; }
+  .contrib-submit .btn-primary { width: 100%; min-height: 44px; }
+  .contrib-table thead { display: none; }
+  .contrib-table, .contrib-table tbody, .contrib-table tr, .contrib-table td { display: block; width: 100%; }
+  .contrib-table tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .contrib-table td { border: 0; padding: 2px 0; }
+  .contrib-table td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+}

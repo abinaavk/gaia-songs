@@ -1,23 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
-import { api, get, post, patch, del } from '../../lib/api';
+import { get, post, patch } from '../../lib/api';
 import { bytes } from '../../lib/fmt';
 import { toast, toastError, announce } from '../../lib/stores';
 import { PageTitle, Field, StatusBadge, MetaForm, emptyMeta, metaFromTrack, metaToBody, getFirst, usePoll } from './common';
 import { uploadTrackCover } from './TrackEditModal';
+import { AUDIO_ACCEPT, cancelUpload, checkFile, fetchLimits, forgetFile, resumeStore, sendFile, useUploadGuard } from '../../lib/upload';
 
 const CONCURRENCY = 2;
-const LS_KEY = 'gs.admin.uploads';
-const fileId = (f) => `${f.name}|${f.size}|${f.lastModified}`;
-const store = {
-  all() { try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch { return {}; } },
-  get(f) { return this.all()[fileId(f)]; },
-  set(f, id) { try { const a = this.all(); a[fileId(f)] = id; localStorage.setItem(LS_KEY, JSON.stringify(a)); } catch { /* ignore */ } },
-  drop(f) { try { const a = this.all(); delete a[fileId(f)]; localStorage.setItem(LS_KEY, JSON.stringify(a)); } catch { /* ignore */ } },
-};
+const BASE = '/api/admin/uploads';
 const DONE = ['done', 'complete', 'completed', 'succeeded', 'success', 'ready', 'finished'];
 const FAIL = ['failed', 'error', 'cancelled', 'canceled'];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let seq = 1;
 
 export default function Upload() {
@@ -43,45 +36,19 @@ export default function Upload() {
     const ac = new AbortController();
     ctrls.current[key] = ac;
     try {
-      let id = store.get(file);
-      let chunk = 4 * 1024 * 1024;
-      let received = 0;
-      if (id) {
-        try { const r = await get(`/api/admin/uploads/${id}`, { signal: ac.signal }); received = Number(r.received) || 0; if (r.chunk_size) chunk = r.chunk_size; } catch (e) { if (e.name === 'AbortError') throw e; id = null; store.drop(file); }
-      }
-      if (!id) {
-        const r = await post('/api/admin/uploads', { filename: file.name, size: file.size }, { signal: ac.signal });
-        id = r.upload_id; chunk = r.chunk_size || chunk; received = 0;
-        store.set(file, id);
-      }
-      upd(key, { uploadId: id, sent: received, error: null });
-      let offset = received;
-      while (offset < file.size) {
-        const blob = file.slice(offset, Math.min(file.size, offset + chunk));
-        let attempt = 0;
-        for (;;) {
-          try {
-            const r = await api(`/api/admin/uploads/${id}?offset=${offset}`, { method: 'PUT', body: blob, headers: { 'Content-Type': 'application/octet-stream' }, signal: ac.signal });
-            offset = r && typeof r.received === 'number' ? r.received : offset + blob.size;
-            break;
-          } catch (e) {
-            if (e.name === 'AbortError') throw e;
-            if (e.status === 409) { // offset mismatch: re-sync
-              const r = await get(`/api/admin/uploads/${id}`, { signal: ac.signal });
-              offset = Number(r.received) || 0; break;
-            }
-            if ((e.status === 0 || e.status >= 500) && ++attempt < 4) { await sleep(800 * attempt); continue; }
-            throw e;
-          }
-        }
-        upd(key, { sent: Math.min(offset, file.size) });
-      }
-      const r = await post(`/api/admin/uploads/${id}/complete`, {}, { signal: ac.signal });
-      store.drop(file);
+      upd(key, { error: null });
+      const id = await sendFile(file, {
+        base: BASE, signal: ac.signal,
+        onUploadId: (uploadId) => upd(key, { uploadId }),
+        onProgress: (sent) => upd(key, { sent }),
+      });
+      const r = await post(`${BASE}/${id}/complete`, {}, { signal: ac.signal });
+      forgetFile(file);
       upd(key, { status: 'processing', sent: file.size, jobId: r.job_id, trackId: r.track_id, jobStatus: 'queued', meta: { ...emptyMeta(), title: file.name.replace(/\.[^.]+$/, '') } });
       announce(`${file.name} uploaded, processing`);
     } catch (e) {
       if (e.name === 'AbortError') return;
+      if (e.status === 409 && e.code === 'duplicate') forgetFile(file);
       upd(key, { status: 'error', error: e.message || 'Upload failed' });
     } finally {
       delete ctrls.current[key];
@@ -97,10 +64,14 @@ export default function Upload() {
     }
   }, [upd, runUpload]);
 
-  const addFiles = (list) => {
+  const addFiles = async (list) => {
     const files = [...list];
     if (!files.length) return;
-    const fresh = files.map((file) => ({ key: `f${seq++}`, file, status: 'queued', sent: 0, resumed: !!store.get(file), meta: null, dirty: false }));
+    const limits = await fetchLimits();
+    const fresh = files.map((file) => {
+      const bad = checkFile(file, limits);
+      return { key: `f${seq++}`, file, status: bad ? 'error' : 'queued', error: bad, rejected: !!bad, sent: 0, resumed: !bad && !!resumeStore.get(file), meta: null, dirty: false };
+    });
     ref.current = [...ref.current, ...fresh];
     setItems(ref.current);
     pump();
@@ -110,8 +81,8 @@ export default function Upload() {
   const resume = (i) => { upd(i.key, { status: 'queued', error: null }); pump(); };
   const cancel = async (i) => {
     ctrls.current[i.key]?.abort();
-    if (i.uploadId && ['uploading', 'paused', 'error', 'queued'].includes(i.status)) { try { await del(`/api/admin/uploads/${i.uploadId}`); } catch { /* best effort */ } }
-    store.drop(i.file);
+    if (!i.trackId && ['uploading', 'paused', 'error', 'queued'].includes(i.status)) await cancelUpload(i.file, i.uploadId || resumeStore.get(i.file), BASE);
+    else forgetFile(i.file);
     ref.current = ref.current.filter((x) => x.key !== i.key);
     setItems(ref.current);
     pump();
@@ -139,6 +110,7 @@ export default function Upload() {
   usePoll(poll, 2000, processing);
   useEffect(() => { if (processing) poll(); }, [processing]); // eslint-disable-line
   useEffect(() => () => { Object.values(ctrls.current).forEach((a) => a.abort()); }, []);
+  useUploadGuard(items.some((i) => i.status === 'uploading' || i.status === 'queued'));
 
   const setMeta = (i, p) => upd(i.key, (x) => ({ meta: { ...(x.meta || emptyMeta()), ...p }, dirty: true }));
   const save = async (i) => {
@@ -191,8 +163,8 @@ export default function Upload() {
       >
         <Icon name="upload" size={36} />
         <p style={{ margin: '8px 0 0' }}><strong>Drop audio files here</strong> or <button type="button" className="btn btn-sm" onClick={(e) => { e.stopPropagation(); inputRef.current.click(); }}>Choose files</button></p>
-        <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>Uploads are chunked and resumable. If a transfer is interrupted, add the same file again to continue where it stopped.</p>
-        <input ref={inputRef} type="file" multiple accept="audio/*,.flac,.m4a,.opus,.ogg,.wav,.mp3,.aac" className="sr-only" tabIndex={-1} aria-label="Choose audio files" data-testid="upload-file-input"
+        <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>Add many files at once. Uploads resume after a dropped connection; if you close the page, add the same file again to continue where it stopped.</p>
+        <input ref={inputRef} type="file" multiple accept={AUDIO_ACCEPT} className="sr-only" tabIndex={-1} aria-label="Choose audio files" data-testid="upload-file-input"
           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} onClick={(e) => e.stopPropagation()} />
       </div>
 
@@ -220,12 +192,12 @@ export default function Upload() {
                 <div className="adm-actions">
                   {i.status === 'uploading' && <button className="btn btn-sm" onClick={() => pause(i)}>Pause</button>}
                   {i.status === 'paused' && <button className="btn btn-sm" onClick={() => resume(i)}>Resume</button>}
-                  {i.status === 'error' && !i.trackId && <button className="btn btn-sm" onClick={() => resume(i)}>Retry</button>}
-                  {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && <button className="btn btn-sm btn-danger" onClick={() => cancel(i)}>Cancel</button>}
+                  {i.status === 'error' && !i.trackId && !i.rejected && <button className="btn btn-sm" onClick={() => resume(i)}>Retry</button>}
+                  {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && !i.rejected && <button className="btn btn-sm btn-danger" onClick={() => cancel(i)}>Cancel</button>}
                   {(i.trackId || i.status === 'error') && <button className="btn btn-sm" onClick={() => cancel(i)} aria-label={`Remove ${i.file.name} from list`}>Remove</button>}
                 </div>
               </div>
-              {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && (
+              {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && !i.rejected && (
                 <div className="progress" role="progressbar" aria-label={`Upload progress for ${i.file.name}`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
               )}
               {i.status === 'processing' && <div className="progress" role="progressbar" aria-label="Processing" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(((i.jobProgress <= 1 ? i.jobProgress * 100 : i.jobProgress) || 0))}><i style={{ width: `${(i.jobProgress <= 1 ? i.jobProgress * 100 : i.jobProgress) || 10}%` }} /></div>}

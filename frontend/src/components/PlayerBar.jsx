@@ -4,15 +4,18 @@ import Cover from './Cover';
 import Icon from './Icon';
 import { useStore } from '../lib/store';
 import { uiStore, setUi } from '../lib/stores';
-import { playerStore, togglePlay, resumeHere } from '../player/sync';
+import { playerStore, togglePlay, resumeHere, next, prev } from '../player/sync';
+import { useSwipe } from '../lib/swipe';
 import { SeekBar, Transport, VolumeControl, LikeButton, ConnectButton, ArtistLinks, SleepButton, usePosition, pct } from './PlayerParts';
 
 function Mini({ s }) {
   const t = s.track;
   const pos = usePosition(500);
+  // Swipe left or right on the mini player to change track, up to open the full player.
+  const swipe = useSwipe({ left: () => next(), right: () => prev(), up: () => setUi({ npOpen: true }) });
   if (!t) return null;
   return (
-    <div className="mini" data-testid="mini-player">
+    <div className="mini" data-testid="mini-player" {...swipe}>
       <button className="info" style={{ display: 'flex', gap: 10, alignItems: 'center', flex: 1, minWidth: 0 }} onClick={() => setUi({ npOpen: true })}>
         <Cover id={t.cover_id} color={t.color} size={96} />
         <span className="info"><span className="t ell">{t.title}</span><span className="s ell">{(t.artists?.length ? t.artists : [t.artist]).map((a) => a?.name).join(', ')}</span><span className="sr-only"> Open now playing</span></span>

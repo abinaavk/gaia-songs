@@ -73,8 +73,8 @@ test.describe('contribute', () => {
     await page.goto('/contribute');
     await axe(page);
     await page.getByTestId('contribute-file-input').setInputFiles(uniqueAudio('contrib.mp3'));
-    await page.getByLabel('Title (required)').fill(title);
-    await page.getByLabel('Artist (required)').fill('Contrib Artist');
+    await page.getByLabel(/^Title for .*contrib\.mp3$/).fill(title);
+    await page.getByLabel(/^Artist for .*contrib\.mp3$/).fill('Contrib Artist');
     await page.getByTestId('contribute-submit').click();
     await expect(page.getByRole('alert').filter({ hasText: /own or have permission/i })).toBeVisible();   // rights are required
     await page.getByTestId('contribute-rights').check();

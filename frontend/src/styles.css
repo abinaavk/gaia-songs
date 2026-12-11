@@ -383,3 +383,8 @@ kbd { font: 600 11px var(--font); background: var(--elev2); border: 1px solid va
 .search-cols { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 24px; align-items: start; margin-bottom: 24px; }
 @media (max-width: 800px) { .search-cols { grid-template-columns: 1fr; } }
 .bio { max-width: 720px; color: var(--muted); white-space: pre-wrap; }
+
+/* Swipe gestures on the phone player: stop the browser from claiming these drags as scroll or pull-to-refresh. */
+@media (pointer: coarse) {
+  .mini, .np-top, .np-art { touch-action: none; }
+}

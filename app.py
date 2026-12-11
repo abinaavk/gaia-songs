@@ -25,7 +25,7 @@ import auth
 import core
 from core import ApiError, Config, GS
 
-BLUEPRINTS = ["auth", "library", "stream", "player", "me", "playlists", "admin", "contribute", "api_v1"]
+BLUEPRINTS = ["auth", "library", "stream", "player", "me", "playlists", "admin", "uploads", "contribute", "api_v1"]
 THREADS = 16
 SWEEP_INTERVAL = 5.0
 MAINTENANCE_INTERVAL = 3600.0
