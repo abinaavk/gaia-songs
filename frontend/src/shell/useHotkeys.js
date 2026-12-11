@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { uiStore, setUi } from '../lib/stores';
-import { playerStore, togglePlay, next, prev, seekBy, setVolume, toggleMute, deviceVolume, toggleShuffle, cycleRepeat } from '../player/sync';
+import { playerStore, togglePlay, next, prev, seekBy, seekTo, setVolume, toggleMute, deviceVolume, toggleShuffle, cycleRepeat } from '../player/sync';
 import { toggleLike } from '../lib/likes';
 import { isTyping } from '../lib/shortcuts';
 
@@ -51,6 +51,8 @@ export default function useHotkeys() {
           else if (k === 'l' && track) toggleLike(track);
           else if (k === 'q') setUi({ rightPanel: uiStore.get().rightPanel === 'queue' ? null : 'queue' });
           else if (k === 'f' && track) setUi({ npOpen: !uiStore.get().npOpen });
+          else if (k === '[') setUi({ sidebarCollapsed: !uiStore.get().sidebarCollapsed });
+          else if (/^[0-9]$/.test(k) && track && track.duration_ms) seekTo(Math.round((track.duration_ms * Number(k)) / 10));
         }
       }
     };

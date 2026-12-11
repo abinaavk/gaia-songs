@@ -11,6 +11,10 @@ All notable changes to this project are documented here. Format follows
 - Files are checked for type and size before uploading, and the screen stays awake while uploads run.
 - "Auto" streaming quality: Low with Data Saver or a slow link, Normal on mobile data, High otherwise.
 - Phone gestures: swipe the mini player left or right to change track and up to open the full player; swipe down to close it.
+- New look for phone and PC. The colours of the song that is playing now tint the player, the queue, page headers and the full player. Dark and light themes have their own palette instead of copying Spotify's greys.
+- Phone: a floating four-tab bar (Home, Search, Library, You), a floating mini player, a full player you can scroll down to the lyrics, and the queue as a sheet over the full player.
+- Tablets and the collapsed sidebar use a navigation rail with labels.
+- Shortcuts: 0 to 9 jump through the track, [ collapses or expands the sidebar.
 
 ### Changed
 - Upload chunks are streamed to disk in small pieces instead of being read into memory whole, with per-chunk and per-user limits.

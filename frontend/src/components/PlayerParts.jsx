@@ -81,14 +81,14 @@ export function LikeButton({ track, className = '' }) {
   return <button className={`icon-btn ${liked ? 'on' : ''} ${className}`} aria-label={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'} aria-pressed={liked} onClick={() => toggleLike(track)} data-testid="like-current"><Icon name={liked ? 'heart-fill' : 'heart'} /></button>;
 }
 
-export function ConnectButton() {
+export function ConnectButton({ children }) {
   const open = useStore(uiStore, (s) => s.deviceMenu);
   const s = useStore(playerStore, (x) => x.state);
   const me = useStore(playerStore, (x) => x.deviceId);
   const remote = s && s.active_device_id && s.active_device_id !== me;
   return (
     <button className={`icon-btn ${remote ? 'on' : ''}`} aria-label="Connect to a device" aria-haspopup="dialog" aria-expanded={open} data-testid="connect-btn" onClick={(e) => { e.stopPropagation(); setUi({ deviceMenu: !open }); }}>
-      <Icon name="devices" />
+      <Icon name="devices" />{children}
     </button>
   );
 }
@@ -101,8 +101,8 @@ export function sleepItems() {
     { label: 'Turn off timer', icon: 'close', onClick: () => setSleep(null) },
   ];
 }
-export function SleepButton({ className = '' }) {
+export function SleepButton({ className = '', children }) {
   const sl = useStore(playerStore, (s) => s.sleep);
   const eng = getEngine; void eng; void isActive; void deviceVolume;
-  return <button className={`icon-btn ${sl ? 'on' : ''} ${className}`} aria-label="Sleep timer" aria-haspopup="menu" onClick={(e) => openMenu(e, sleepItems(), { anchor: true })}><Icon name="moon" /></button>;
+  return <button className={`icon-btn ${sl ? 'on' : ''} ${className}`} aria-label="Sleep timer" aria-haspopup="menu" onClick={(e) => openMenu(e, sleepItems(), { anchor: true })}><Icon name="moon" />{children}</button>;
 }

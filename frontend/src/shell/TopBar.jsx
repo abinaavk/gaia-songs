@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import Icon from '../components/Icon';
+import Icon, { Logo } from '../components/Icon';
 import { useStore } from '../lib/store';
 import { authStore, logout, settingsStore, updateSettings } from '../lib/stores';
 import { openMenu } from '../components/ContextMenu';
@@ -63,22 +63,25 @@ export default function TopBar() {
     openMenu(e, items, { anchor: true, alignRight: true });
   };
 
+  // Phones: tab destinations show the logo; deeper pages (album, artist, settings…) get a back button instead.
+  const root = ['/', '/search', '/library', '/account'].includes(loc.pathname);
   return (
-    <header className="topbar" data-testid="topbar">
-      <div className="top-nav">
-        <button className="icon-btn" aria-label="Go back" disabled={idx <= 0} onClick={() => nav(-1)} data-testid="nav-back"><Icon name="back" /></button>
+    <header className={`topbar ${onSearch ? 'on-search' : ''}`} data-testid="topbar">
+      {root && <span className="top-title" aria-hidden="true"><Logo size={26} /></span>}
+      <div className={`top-nav ${root ? '' : 'has-back'}`}>
+        <button className="icon-btn" aria-label="Go back" disabled={idx <= 0 && root} onClick={() => (idx <= 0 ? nav('/') : nav(-1))} data-testid="nav-back"><Icon name="back" /></button>
         <button className="icon-btn" aria-label="Go forward" disabled={idx >= max} onClick={() => nav(1)} data-testid="nav-forward"><Icon name="forward" /></button>
       </div>
       <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); nav(`/search?q=${encodeURIComponent(q)}`); }}>
         <Icon name="search" />
         <label htmlFor="global-search" className="sr-only">Search songs, artists, albums and playlists</label>
-        <input id="global-search" type="search" placeholder="What do you want to play?" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" data-testid="search-input"
+        <input id="global-search" type="search" placeholder="Search songs, artists, albums" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" data-testid="search-input"
           onFocus={() => { if (!onSearch) nav('/search'); }} />
         <kbd aria-hidden="true">/</kbd>
       </form>
       <span className="spacer" />
       <div className="acct">
-        <button className="icon-btn" style={{ background: 'rgba(0,0,0,.4)' }} aria-label="Account menu" aria-haspopup="menu" onClick={acct} data-testid="account-menu">{user ? <Avatar user={user} /> : <Icon name="user" />}</button>
+        <button className="icon-btn" aria-label="Account menu" aria-haspopup="menu" onClick={acct} data-testid="account-menu">{user ? <Avatar user={user} /> : <Icon name="user" />}</button>
       </div>
     </header>
   );

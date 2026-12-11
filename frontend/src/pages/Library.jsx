@@ -67,7 +67,7 @@ function Genres() {
 const TABS = [['playlists', 'Playlists'], ['albums', 'Albums'], ['artists', 'Artists'], ['genres', 'Genres'], ['songs', 'Songs']];
 
 export default function Library() {
-  useDocTitle('Your Library');
+  useDocTitle('Library');
   const [sp, setSp] = useSearchParams();
   const tab = TABS.some((t) => t[0] === sp.get('tab')) ? sp.get('tab') : 'playlists';
   const albums = useApi(tab === 'albums' ? '/api/albums?limit=500&sort=title' : null);
@@ -79,7 +79,7 @@ export default function Library() {
   return (
     <div className="page">
       <div className="page-title-row" style={{ marginTop: 8 }}>
-        <h1 className="h-page" style={{ margin: 0 }}>Your Library</h1>
+        <h1 className="h-page" style={{ margin: 0 }}>Library</h1>
         <span className="spacer" />
         <button className="btn btn-sm" onClick={createMenu} aria-haspopup="menu"><Icon name="plus" size={16} /> New</button>
       </div>

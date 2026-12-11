@@ -123,7 +123,9 @@ Errors are always `{"error": "<code>", "message": "..."}`. Tokens have a per-min
 | Q | Open or close the queue |
 | F | Open or close now playing |
 | / or Ctrl+K | Focus search |
-| G then H / L / S | Go to Home / Your Library / Search |
+| G then H / L / S | Go to Home / Library / Search |
+| 0 to 9 | Jump to 0% to 90% of the track |
+| [ | Collapse or expand the sidebar |
 | ? | Show the shortcuts dialog |
 | Esc | Close menus, dialogs and panels |
 

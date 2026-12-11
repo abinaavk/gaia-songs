@@ -72,7 +72,7 @@ test.describe('library features', () => {
     await add('Slow Tide', 'Add to queue');
     await add('Velvet Static', 'Add to queue');
     await add('Harbor Lights', 'Add to queue');
-    if (isPhone(ti)) await page.getByTestId('tabbar').getByRole('button', { name: 'Queue' }).click();
+    if (isPhone(ti)) await (await controls(page, ti)).getByRole('button', { name: 'Queue', exact: true }).click();
     else await page.getByTestId('queue-toggle').click();
     const list = page.getByTestId('queue-list');
     const queued = list.locator('li').filter({ hasText: 'Queued' });   // the rest of the library context follows

@@ -4,7 +4,9 @@ import Cover from './Cover';
 import Icon from './Icon';
 import { useStore } from '../lib/store';
 import { uiStore, setUi } from '../lib/stores';
-import { playerStore, seekTo } from '../player/sync';
+import { playerStore, seekTo, next, prev } from '../player/sync';
+import { hashColor } from '../lib/fmt';
+import { openMenu, trackMenuItems } from './ContextMenu';
 import { get } from '../lib/api';
 import { parseLrc, activeLine } from '../player/lrc';
 import { SeekBar, Transport, VolumeControl, LikeButton, ConnectButton, ArtistLinks, SleepButton, usePosition } from './PlayerParts';
@@ -46,57 +48,83 @@ function Lyrics({ track }) {
   return <div className="lyrics plain" style={{ padding: 0, display: 'flex', alignItems: 'center' }}><p>No lyrics available for this track.</p></div>;
 }
 
+// Caption under an icon in the phone action row (hidden on desktop, where the button's own label is enough).
+const Cap = ({ children }) => <span className="np-act-label" aria-hidden="true">{children}</span>;
+
 export default function NowPlaying() {
   const open = useStore(uiStore, (s) => s.npOpen);
   const s = useStore(playerStore, (x) => x.state);
   const rp = useStore(uiStore, (x) => x.rightPanel);
+  const phone = useMedia('(max-width: 700px)');
   const t = s?.track;
   const ref = useRef(null);
-  // Swipe down to close on phones; not from the seek bar, volume or the lyrics, which scroll.
-  const swipe = useSwipe({ down: () => setUi({ npOpen: false }) }, { ignore: 'input, [role="slider"], .np-lyr, .np-ctl' });
+  const lyrRef = useRef(null);
+  const close = () => setUi({ npOpen: false });
+  // Phones: swipe down on the header to close, left or right on the artwork to change track.
+  const headSwipe = useSwipe({ down: close });
+  const artSwipe = useSwipe({ left: () => next(), right: () => prev() });
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape' && !uiStore.get().menu && !uiStore.get().dialog && !uiStore.get().deviceMenu) setUi({ npOpen: false }); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      const u = uiStore.get();
+      if (u.menu || u.dialog || u.deviceMenu) return;
+      if (u.rightPanel && window.matchMedia('(max-width: 700px)').matches) { setUi({ rightPanel: null }); return; }
+      close();
+    };
     window.addEventListener('keydown', onKey);
     ref.current && ref.current.querySelector('button')?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
-  useEffect(() => { if (open && !t) setUi({ npOpen: false }); }, [open, t]);
+  useEffect(() => { if (open && !t) close(); }, [open, t]);
   if (!open || !t) return null;
-  return (
-    <div className="np" role="dialog" aria-label="Now playing" aria-modal="false" ref={ref} style={{ '--npc': t.color || '#2a2a2a' }} data-testid="now-playing" {...swipe}>
-      <div className="np-bg" aria-hidden="true" />
-      <div className="np-inner">
-        <div className="np-top">
-          <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setUi({ npOpen: false })} aria-label="Close now playing"><Icon name="chevdown" size={26} /></button>
-          <div style={{ textAlign: 'center', minWidth: 0 }}>
-            <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '.08em', opacity: .8 }}>Playing from</div>
-            <div style={{ fontWeight: 700 }} className="ell">{s.context?.title || t.album?.title || 'Your queue'}</div>
-          </div>
-          <div className="row" style={{ gap: 0 }}>
-            <button className="icon-btn" style={{ color: '#fff' }} aria-label="Queue" onClick={() => { setUi({ rightPanel: rp === 'queue' ? null : 'queue', npOpen: false }); }}><Icon name="queue" /></button>
-          </div>
-        </div>
-        <div className="np-body">
-          <div className="np-art">
-            <Cover id={t.cover_id} color={t.color} size={800} alt={`Cover of ${t.album?.title || t.title}`} />
+  // On a phone the queue opens as a sheet over this view; on a computer it opens in the side panel.
+  const openQueue = () => (phone ? setUi({ rightPanel: 'queue' }) : setUi({ rightPanel: rp === 'queue' ? null : 'queue', npOpen: false }));
+  const lyrics = (
+    <section className="np-lyr" ref={lyrRef} aria-label="Lyrics">
+      <h2 className="np-lyr-h">Lyrics</h2>
+      <Lyrics track={t} />
+    </section>
+  );
+  const from = s.context?.title || t.album?.title || 'Your queue';
+  const stage = (
+    <>
+      <div className="np-top" {...(phone ? headSwipe : {})}>
+        <button className="icon-btn" onClick={close} aria-label="Close now playing"><Icon name="chevdown" size={26} /></button>
+        <div className="np-from"><small>Playing from</small><b className="ell">{from}</b></div>
+        <button className="icon-btn" aria-label={`More options for ${t.title}`} aria-haspopup="menu" onClick={(e) => openMenu(e, trackMenuItems(t), { anchor: true, alignRight: true })}><Icon name="more" size={24} /></button>
+      </div>
+      <div className="np-body">
+        <div className="np-art" {...(phone ? artSwipe : {})}>
+          <Cover id={t.cover_id} color={t.color} size={800} alt={`Cover of ${t.album?.title || t.title}`} />
+          <div className="np-title-row">
             <div className="art-meta">
               <h1 className="ell">{t.title}</h1>
-              <div style={{ opacity: .85 }} className="ell"><ArtistLinks track={t} />{t.album ? <> · <Link to={`/album/${t.album.id}`} onClick={() => setUi({ npOpen: false })}>{t.album.title}</Link></> : null}</div>
+              <div className="art-sub ell"><ArtistLinks track={t} />{t.album ? <> · <Link to={`/album/${t.album.id}`} onClick={close}>{t.album.title}</Link></> : null}</div>
             </div>
-          </div>
-          <div className="np-lyr"><Lyrics track={t} /></div>
-        </div>
-        <div className="np-ctl">
-          <SeekBar />
-          <Transport big />
-          <div className="np-extra">
             <LikeButton track={t} />
-            <SleepButton />
-            <ConnectButton />
-            <VolumeControl />
           </div>
         </div>
+        {!phone && lyrics}
+      </div>
+      <div className="np-ctl">
+        <SeekBar />
+        <Transport big />
+        <div className="np-extra">
+          <ConnectButton><Cap>Devices</Cap></ConnectButton>
+          {phone && <button className="icon-btn" aria-label="Show lyrics" onClick={() => lyrRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><Icon name="lyrics" /><Cap>Lyrics</Cap></button>}
+          <SleepButton><Cap>Sleep</Cap></SleepButton>
+          <button className={`icon-btn ${rp === 'queue' ? 'on' : ''}`} aria-label="Queue" aria-pressed={rp === 'queue'} onClick={openQueue}><Icon name="queue" /><Cap>Queue</Cap></button>
+          <div className="np-vol"><VolumeControl /></div>
+        </div>
+      </div>
+    </>
+  );
+  return (
+    <div className={`np ${s.is_playing ? '' : 'paused'}`} role="dialog" aria-label="Now playing" aria-modal="false" ref={ref} style={{ '--npc': t.color || hashColor(String(t.album?.id ?? t.cover_id ?? t.id)) }} data-testid="now-playing">
+      <div className="np-bg" aria-hidden="true" />
+      <div className="np-inner">
+        {phone ? <><div className="np-stage">{stage}</div>{lyrics}</> : stage}
       </div>
     </div>
   );
