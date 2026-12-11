@@ -11,7 +11,7 @@ export default function Jobs() {
   const load = useCallback(() => get('/api/admin/jobs').then((d) => { setJobs(toList(d, 'jobs')); setErr(null); }).catch(setErr), []);
   useEffect(() => { load(); }, [load]);
   usePoll(load, 3000);
-  const act = async (j, a) => { try { await post(`/api/admin/jobs/${j.id}/${a}`); toast(`Job ${a} requested`, 'success'); load(); } catch (e) { toastError(e); } };
+  const act = async (j, a) => { try { await post(`/api/admin/jobs/${j.id}/${a}`); toast(a === 'retry' ? 'Trying again' : 'Cancelled', 'success'); load(); } catch (e) { toastError(e); } };
 
   return (
     <div>
@@ -31,12 +31,17 @@ export default function Jobs() {
                   <tr key={j.id}>
                     <td>#{j.id}</td>
                     <td>{j.type || j.kind || 'job'}</td>
-                    <td><StatusBadge status={j.state || j.status} />{j.error && <div className="adm-err">{String(j.error)}</div>}</td>
+                    <td>
+                      <StatusBadge status={j.state || j.status} />
+                      {st === 'running' && j.stage && <div className="muted small">{j.stage}</div>}
+                      {j.stalled && <div className="adm-err">No progress for {Math.round((j.quiet_s || 0) / 60)} min. The server retries stuck jobs on its own.</div>}
+                      {j.error && <div className="adm-err">{String(j.error)}</div>}
+                    </td>
                     <td style={{ minWidth: 100 }}>{p != null && <div className="progress" role="progressbar" aria-valuenow={Math.round(p)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${p}%` }} /></div>}</td>
-                    <td>{j.track_id ? `Track ${j.track_id}` : j.filename || j.title || ''}</td>
+                    <td>{j.filename || j.title || (j.track_id ? `Track ${j.track_id}` : '')}</td>
                     <td>{ago(j.updated_at || j.created_at)}</td>
                     <td><div className="adm-actions">
-                      {(st === 'failed' || st === 'error' || st === 'cancelled') && <button className="btn btn-sm" onClick={() => act(j, 'retry')}>Retry</button>}
+                      {(st === 'failed' || st === 'error' || st === 'cancelled' || j.stalled) && <button className="btn btn-sm" onClick={() => act(j, 'retry')}>Retry</button>}
                       {(st === 'queued' || st === 'pending' || st === 'processing' || st === 'running') && <button className="btn btn-sm btn-danger" onClick={() => act(j, 'cancel')}>Cancel</button>}
                     </div></td>
                   </tr>

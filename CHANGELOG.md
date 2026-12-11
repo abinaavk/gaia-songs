@@ -18,6 +18,10 @@ All notable changes to this project are documented here. Format follows
 - The admin dashboard opens on what needs your attention (drafts to publish, contributions to review, failed jobs), and admin settings use plain labels grouped by topic.
 
 ### Fixed
+- Uploads show what the server is doing and how far it has got ("Converting · 52%") instead of a bar stuck at a tenth.
+- A processing job that stops making progress is noticed: ffmpeg that goes silent for two minutes is stopped, a job whose worker died is tried again up to three times, and then it fails with a reason. Stuck and failed uploads have a Try again button, and the uploaded file is kept for a week so a retry works.
+- The server log now says when each job starts, how long each step took, and why a job failed, and warns at start-up when ffmpeg is missing.
+- Songs that finish as drafts because the rights box was not ticked publish themselves as soon as it is ticked, and the rights box is highlighted until then.
 - Songs an admin uploads now go live. The upload page has one "Details for these uploads" box where you tick the rights confirmation once for the batch, and each song publishes itself as soon as it finishes processing. Before, every upload stayed a hidden draft, so listeners saw an empty library.
 - "Publish all" now says how many songs were published and why the rest were not, instead of reporting success when every publish failed. Publishing a song without the rights box ticked opens its editor instead of failing quietly.
 - Pressing play plays on the device you are using. Before, it could send the song to another tab or phone that was no longer open.

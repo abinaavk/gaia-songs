@@ -13,6 +13,18 @@ const DONE = ['done', 'complete', 'completed', 'succeeded', 'success', 'ready', 
 const FAIL = ['failed', 'error', 'cancelled', 'canceled'];
 let seq = 1;
 
+function jobPct(i) {
+  const p = i.jobProgress;
+  if (p == null) return 0;
+  return Math.round(p <= 1 ? p * 100 : p);
+}
+
+function stageText(i) {
+  if (i.jobStatus === 'queued' || !i.jobStatus) return i.attempts > 0 ? 'Waiting to try again' : 'Waiting to start';
+  const pct = jobPct(i);
+  return `${i.jobStage || 'Processing'}${pct ? ` · ${pct}%` : ''}`;
+}
+
 export default function Upload() {
   const [items, setItems] = useState([]);
   const ref = useRef([]);
@@ -107,10 +119,11 @@ export default function Upload() {
         try { j = await get(`/api/jobs/${i.jobId}`); } catch { const l = await get('/api/admin/jobs'); const arr = Array.isArray(l) ? l : l.items || l.jobs || []; j = arr.find((x) => x.id === i.jobId); }
         if (!j) continue;
         const st = String(j.state || j.status || '').toLowerCase();
-        const patchObj = { jobStatus: st, jobProgress: j.progress };
+        const patchObj = { jobStatus: st, jobProgress: j.progress, jobStage: j.stage, stalled: !!j.stalled, attempts: j.attempts };
         if (DONE.includes(st)) { patchObj.status = 'done'; if (j.result && j.result.status === 'published') patchObj.published = true; }
-        else if (FAIL.includes(st)) { patchObj.status = 'error'; patchObj.error = j.error || 'Processing failed'; }
+        else if (FAIL.includes(st)) { patchObj.status = 'error'; patchObj.error = j.error || 'Processing failed'; patchObj.jobFailed = true; }
         upd(i.key, patchObj);
+        if (patchObj.status === 'done' && !patchObj.published) autoPublish(i.key);
         if (patchObj.status === 'done' && i.trackId && !find(i.key).dirty) {
           getFirst(`/api/admin/tracks/${i.trackId}`, `/api/tracks/${i.trackId}`).then((t) => { if (!find(i.key)?.dirty) upd(i.key, { meta: metaFromTrack(t.track || t) }); }).catch(() => {});
         }
@@ -128,7 +141,7 @@ export default function Upload() {
   };
   // Publishing needs confirmed rights. Use the file's own answer if it was edited, else the batch answer.
   const rightsFor = (i) => {
-    const m = i.dirty && i.meta ? i.meta : bulk;
+    const m = i.dirty && i.meta ? i.meta : batchRef.current.bulk;
     return { licence: m.licence === 'Other' ? (m.licence_other || 'Other') : m.licence, credit_text: m.credit_text, rights_holder: m.rights_holder, rights_confirmed: !!m.rights_confirmed };
   };
   const publishOne = async (i) => {
@@ -137,6 +150,24 @@ export default function Upload() {
     if (i.dirty && i.meta) await patch(`/api/admin/tracks/${i.trackId}`, metaToBody(i.meta));
     await post(`/api/admin/tracks/${i.trackId}/publish`, r);
     upd(i.key, { published: true, dirty: false, error: null });
+  };
+  // Songs that finish as drafts publish themselves once the rights box is ticked (if "publish when ready" is on).
+  const autoPublish = async (key) => {
+    const { bulk: b, autoPub: ap } = batchRef.current;
+    const i = find(key);
+    if (!i || !ap || !b.rights_confirmed || i.published || i.status !== 'done' || i.dirty || i.publishing) return;
+    upd(key, { publishing: true });
+    try { await publishOne(find(key)); announce(`${i.file.name} published`); } catch (e) { upd(key, { error: e.message }); } finally { upd(key, { publishing: false }); }
+  };
+  useEffect(() => {
+    if (autoPub && bulk.rights_confirmed) ref.current.filter((x) => x.status === 'done' && !x.published).forEach((x) => autoPublish(x.key));
+  }, [autoPub, bulk.rights_confirmed]); // eslint-disable-line
+  const retryJob = async (i) => {
+    try {
+      await post(`/api/admin/jobs/${i.jobId}/retry`);
+      upd(i.key, { status: 'processing', error: null, jobFailed: false, stalled: false, jobStatus: 'queued', jobStage: null, jobProgress: null });
+      toast('Trying again', 'success');
+    } catch (e) { toastError(e); }
   };
   const publish = async (i) => {
     try { await publishOne(i); toast('Published', 'success'); } catch (e) { upd(i.key, { error: e.message, open: true }); toastError(e); }
@@ -193,15 +224,15 @@ export default function Upload() {
           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} onClick={(e) => e.stopPropagation()} />
       </div>
 
-      <section className="card up-batch" aria-label="Details for these uploads" style={{ marginTop: 16 }}>
+      <section className={`card up-batch ${autoPub && !bulk.rights_confirmed ? 'warn' : ''}`} aria-label="Details for these uploads" style={{ marginTop: 16 }}>
         <h3 style={{ marginBottom: 4 }}>Details for these uploads</h3>
         <p className="muted" style={{ marginTop: 0 }}>Filled in once, used for every song you add. Leave a field blank to keep what the file says.</p>
-        <BatchForm m={bulk} set={(p) => setBulk((b) => ({ ...b, ...p }))} />
+        <BatchForm m={bulk} set={(p) => setBulk((b) => ({ ...b, ...p }))} warn={autoPub && !bulk.rights_confirmed} />
         <div className="up-pub">
           <Check label="Publish each song as soon as it is ready" checked={autoPub} onChange={setAutoPub} testid="upload-autopublish" />
           <p className={`muted up-pub-note ${autoPub && !bulk.rights_confirmed ? 'warn' : ''}`} role="status">
             {willPublish ? 'Songs go live for everyone when processing finishes.'
-              : autoPub ? 'Tick the rights box above, or songs stay as drafts that only admins can see.'
+              : autoPub ? 'Tick the rights box above, or songs stay as drafts that only admins can see. Songs that are already finished publish as soon as you tick it.'
                 : 'Songs stay as drafts until you publish them.'}
           </p>
         </div>
@@ -218,20 +249,38 @@ export default function Upload() {
                 <span className="up-file-name">{i.file.name}</span>
                 <span className="muted">{bytes(i.file.size)}</span>
                 <StatusBadge status={i.status === 'uploading' ? 'processing' : i.status} />
-                {i.status === 'processing' && <span className="muted">{i.jobStatus || 'queued'}</span>}
+                {i.status === 'processing' && <span className="muted up-stage" data-testid="upload-stage">{stageText(i)}</span>}
+                {i.status === 'done' && !i.published && <span className="badge">draft</span>}
                 {i.published && <span className="badge ok">published</span>}
                 <div className="adm-actions">
                   {i.status === 'uploading' && <button className="btn btn-sm" onClick={() => pause(i)}>Pause</button>}
                   {i.status === 'paused' && <button className="btn btn-sm" onClick={() => resume(i)}>Resume</button>}
                   {i.status === 'error' && !i.trackId && !i.rejected && <button className="btn btn-sm" onClick={() => resume(i)}>Retry</button>}
                   {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && !i.rejected && <button className="btn btn-sm btn-danger" onClick={() => cancel(i)}>Cancel</button>}
+                  {i.jobId && (i.jobFailed || i.stalled) && <button className="btn btn-sm btn-primary" onClick={() => retryJob(i)}>Try again</button>}
                   {(i.trackId || i.status === 'error') && <button className="btn btn-sm" onClick={() => cancel(i)} aria-label={`Remove ${i.file.name} from list`}>Remove</button>}
                 </div>
               </div>
               {['queued', 'uploading', 'paused', 'error'].includes(i.status) && !i.trackId && !i.rejected && (
                 <div className="progress" role="progressbar" aria-label={`Upload progress for ${i.file.name}`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
               )}
-              {i.status === 'processing' && <div className="progress" role="progressbar" aria-label="Processing" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(((i.jobProgress <= 1 ? i.jobProgress * 100 : i.jobProgress) || 0))}><i style={{ width: `${(i.jobProgress <= 1 ? i.jobProgress * 100 : i.jobProgress) || 10}%` }} /></div>}
+              {i.status === 'processing' && (
+                <div className={`progress ${i.jobStatus === 'running' && i.jobProgress == null ? 'indeterminate' : ''}`} role="progressbar" aria-label={`Processing ${i.file.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={jobPct(i)}>
+                  <i style={{ width: `${Math.max(2, jobPct(i))}%` }} />
+                </div>
+              )}
+              {i.status === 'processing' && i.stalled && (
+                <p className="adm-err" role="status" style={{ margin: '6px 0 0' }}>
+                  This song has not moved for a few minutes. The server tries again on its own; you can also press Try again. If it keeps happening, the server log says why.
+                </p>
+              )}
+              {i.status === 'done' && !i.published && (
+                <p className="muted up-draft-note" style={{ margin: '6px 0 0' }}>
+                  {i.publishing ? 'Publishing…' : autoPub
+                    ? 'Ready, but still a draft that only admins can see. Tick the rights box above and it publishes itself.'
+                    : 'Ready, but still a draft. Press Publish all finished, or publish it from Metadata and rights.'}
+                </p>
+              )}
               {i.status === 'queued' && i.resumed && <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>A previous partial upload was found and will be resumed.</p>}
               {i.error && <p className="adm-err" role="alert" style={{ margin: '6px 0 0' }}>{i.error}</p>}
               {i.trackId && i.meta && (
@@ -274,7 +323,7 @@ export default function Upload() {
   );
 }
 
-function BatchForm({ m, set }) {
+function BatchForm({ m, set, warn }) {
   const f = (k) => ({ value: m[k] ?? '', onChange: (e) => set({ [k]: e.target.value }) });
   return (
     <div className="adm-meta">
@@ -293,7 +342,9 @@ function BatchForm({ m, set }) {
         <Field label="Credit"><input className="input" {...f('credit_text')} placeholder="Shown with the song" /></Field>
         <Field label="Rights holder"><input className="input" {...f('rights_holder')} /></Field>
       </div>
-      <Check label="I confirm we have the rights to publish these songs" checked={m.rights_confirmed} onChange={(v) => set({ rights_confirmed: v })} testid="upload-rights" />
+      <div className={`up-rights ${warn ? 'warn' : ''}`}>
+        <Check label="I confirm we have the rights to publish these songs" checked={m.rights_confirmed} onChange={(v) => set({ rights_confirmed: v })} testid="upload-rights" />
+      </div>
     </div>
   );
 }

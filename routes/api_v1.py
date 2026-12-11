@@ -16,7 +16,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Response, g, jsonify, make_response, request
+from flask import current_app, Blueprint, Response, g, jsonify, make_response, request
 
 import auth
 import core
@@ -268,7 +268,7 @@ def get_job(jid):
     r = db().one("SELECT * FROM upload_jobs WHERE id=? AND user_id=?", (jid, _uid()))
     if not r:
         raise ApiError(404, "not_found", "Job not found.")
-    out = workers.job_out(r)
+    out = workers.job_out(r, getattr(current_app.extensions["gs"], "jobs", None))
     out["done"] = r["state"] in ("done", "failed", "cancelled")
     if r["track_id"] and r["state"] == "failed" and (r["result"] or "").find("track_id") >= 0:
         out["duplicate_of"] = jload(r["result"], {}).get("track_id")
