@@ -45,13 +45,20 @@ Cover image: `GET /api/covers/<id>?size=96|300|800`. Artist image: `/api/covers/
 
 ## Contribute (/contribute) — any signed-in user
 - POST /api/contribute (multipart: file + metadata JSON incl. rights) -> {submission_id, job_id}
+- Chunked, resumable (preferred for large files and phones): upload with /api/uploads (below), then POST /api/contribute/uploads/<id>/complete {title?,artist?,album?,year?,genres?,explicit?,rights} -> {submission_id, job_id, track_id}. Blank title or artist falls back to the file's own tags.
 - GET /api/contribute/mine -> submissions [{id,title,artist,status:'processing'|'pending'|'approved'|'rejected'|'failed',note,created_at}]
 - GET /api/jobs/<id>
 - Admin: GET /api/admin/submissions?status= ; GET/PATCH /api/admin/submissions/<id> (edit metadata before approval); POST .../approve ; POST .../reject {note}. Approval publishes the track (public to all users).
 
+## Uploads (/api/uploads) — any signed-in user
+- GET /api/uploads/limits -> {max_upload_mb, chunk_size, max_chunk, extensions, contributions}
+- POST /api/uploads {filename,size} -> {upload_id,chunk_size}. Non-admins need contributions turned on and may hold at most 20 open uploads (429 too_many_uploads).
+- PUT /api/uploads/<id>?offset=N (raw bytes, at most max_chunk per request; streamed to disk) -> {received}; 409 with {received} when the offset is stale
+- GET /api/uploads/<id> -> {received,size}; DELETE /api/uploads/<id> cancels. Uploads are private to their owner and expire after 24 hours.
+
 ## Admin (/api/admin, admin role)
 - GET /api/admin/dashboard; GET /api/admin/tracks?status=&q= ; PATCH/DELETE /api/admin/tracks/<id>; POST /api/admin/tracks/<id>/publish|unpublish|reconvert|restore; POST /api/admin/tracks/bulk {ids,action}
-- Upload: POST /api/admin/uploads {filename,size} -> {upload_id,chunk_size}; PUT /api/admin/uploads/<id>?offset=N (raw bytes); GET /api/admin/uploads/<id> -> {received}; POST /api/admin/uploads/<id>/complete -> {job_id,track_id}
+- Upload (same as /api/uploads; kept for older clients): POST /api/admin/uploads {filename,size} -> {upload_id,chunk_size}; PUT /api/admin/uploads/<id>?offset=N (raw bytes); GET /api/admin/uploads/<id> -> {received}; POST /api/admin/uploads/<id>/complete -> {job_id,track_id}
 - Jobs: GET /api/admin/jobs ; POST /api/admin/jobs/<id>/retry|cancel
 - Albums/Artists CRUD+merge: /api/admin/albums, /api/admin/artists, POST /api/admin/artists/<id>/merge {into_id}; cover upload POST /api/admin/tracks/<id>/cover (multipart), /api/admin/artists/<id>/image
 - Users: GET/PATCH /api/admin/users ; invites: GET/POST/DELETE /api/admin/invites ; POST /api/admin/users/<id>/reset-link

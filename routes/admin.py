@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import secrets
-import uuid
 from pathlib import Path
 
 from flask import Blueprint, g, jsonify, request
@@ -14,14 +13,11 @@ import core
 import workers
 from auth import admin_required
 from core import ApiError, body, cfg, clean_str, db, gs, jdump, jload, now, sha256_hex, to_int
-from routes import common
+from routes import common, uploads
 from routes.library import build_track_query
 
 bp = Blueprint("admin", __name__)
 
-CHUNK_SIZE = 5 * 1024 * 1024
-MAX_CHUNK = 16 * 1024 * 1024
-UPLOAD_TTL = 24 * 3600
 BULK_MAX = 500
 TRACK_STATUSES = ("processing", "draft", "published", "failed")
 
@@ -323,116 +319,45 @@ def artist_image(aid):
 
 
 # =========================================================================== chunked uploads
-def _upload_row(d, uid_):
-    r = _need(d.one("SELECT * FROM uploads WHERE id=? AND user_id=?", (uid_, _uid())), "Upload")
-    return r
-
-
-def _upload_path(c, r) -> Path:
-    return core.data_path(c, r["path"])
-
-
-def _sweep_uploads(d, c):
-    for r in d.q("SELECT id,path FROM uploads WHERE created_at<?", (now() - UPLOAD_TTL,)):
-        try:
-            _upload_path(c, r).unlink(missing_ok=True)
-        except ApiError:
-            pass
-        d.x("DELETE FROM uploads WHERE id=?", (r["id"],))
-
-
+# The chunked transfer itself lives in routes/uploads.py (shared with contributors); these paths are kept
+# for existing admin clients and scripts.
 @bp.post("/api/admin/uploads")
 @admin_required
 def upload_start():
-    d, c, b = db(), cfg(), body()
-    name = Path(clean_str(b.get("filename"), 255)).name
-    size = to_int(b.get("size"))
-    if not name:
-        _bad("filename required.")
-    common.audio_ext(name)                      # 415 for non-audio extensions
-    if size is None or size <= 0:
-        _bad("size must be a positive integer.")
-    if size > c.max_upload_mb * 1024 * 1024:
-        raise ApiError(413, "too_large", f"File exceeds {c.max_upload_mb} MB.")
-    core.require_disk(c)
-    if core.disk_usage(c.data).free < size * 2:
-        raise ApiError(507, "disk_full", "Not enough free disk space for this upload.")
-    _sweep_uploads(d, c)
-    uid_ = uuid.uuid4().hex
-    rel = f"uploads/{uid_}.part"
-    d.x("INSERT INTO uploads(id,user_id,filename,size,received,path,created_at) VALUES (?,?,?,?,0,?,?)", (uid_, _uid(), name, size, rel, now()))
-    (c.data / rel).write_bytes(b"")
-    return jsonify(upload_id=uid_, chunk_size=CHUNK_SIZE, size=size), 201
+    return uploads.start()
 
 
 @bp.get("/api/admin/uploads/<up>")
 @admin_required
 def upload_status(up):
-    r = _upload_row(db(), up)
-    return jsonify(received=r["received"], size=r["size"], filename=r["filename"])
+    return uploads.status(up)
 
 
 @bp.put("/api/admin/uploads/<up>")
 @admin_required
 def upload_chunk(up):
-    d, c = db(), cfg()
-    r = _upload_row(d, up)
-    offset = to_int(request.args.get("offset"))
-    if offset is None or offset < 0:
-        _bad("offset query parameter required.")
-    if offset != r["received"]:
-        raise ApiError(409, "offset_mismatch", "Offset does not match bytes received; resume from 'received'.", received=r["received"])
-    core.require_disk(c)
-    if request.content_length is not None and request.content_length > MAX_CHUNK:
-        raise ApiError(413, "chunk_too_large", f"Chunks must be at most {MAX_CHUNK} bytes.")
-    data = request.get_data(cache=False)
-    if not data:
-        raise ApiError(400, "empty_chunk", "Empty chunk.")
-    if len(data) > MAX_CHUNK:
-        raise ApiError(413, "chunk_too_large", f"Chunks must be at most {MAX_CHUNK} bytes.")
-    if offset + len(data) > r["size"]:
-        raise ApiError(413, "too_large", "Chunk exceeds the declared file size.")
-    path = _upload_path(c, r)
-    mode = "r+b" if path.exists() else "w+b"
-    with open(path, mode) as fh:
-        fh.seek(offset)
-        fh.write(data)
-        fh.truncate()
-    received = offset + len(data)
-    d.x("UPDATE uploads SET received=? WHERE id=?", (received, up))
-    return jsonify(received=received)
+    return uploads.put_chunk(up)
 
 
 @bp.delete("/api/admin/uploads/<up>")
 @admin_required
 def upload_abort(up):
-    d, c = db(), cfg()
-    r = _upload_row(d, up)
-    _upload_path(c, r).unlink(missing_ok=True)
-    d.x("DELETE FROM uploads WHERE id=?", (up,))
-    return jsonify(ok=True)
+    return uploads.abort(up)
 
 
 @bp.post("/api/admin/uploads/<up>/complete")
 @admin_required
 def upload_complete(up):
     d, c = db(), cfg()
-    r = _upload_row(d, up)
-    path = _upload_path(c, r)
-    if r["received"] != r["size"] or not path.exists() or path.stat().st_size != r["size"]:
-        raise ApiError(409, "incomplete", "Upload is not complete.", received=r["received"], size=r["size"])
     b = body()
     meta, rights = common.request_meta_and_rights(b)
-    staged = path.with_name(up + common.audio_ext(r["filename"]))
-    path.rename(staged)
+    r, staged = uploads.take_complete(d, c, up)
     try:
         tid, jid = workers.submit_file(gs(), _uid(), staged, r["filename"], meta=meta, rights=rights, after="draft",
                                        autopublish=common.truthy(b.get("publish", False)))
     except BaseException:
         staged.unlink(missing_ok=True)
-        d.x("DELETE FROM uploads WHERE id=?", (up,))
         raise
-    d.x("DELETE FROM uploads WHERE id=?", (up,))
     _audit("track.upload", tid, filename=r["filename"], job_id=jid)
     core.log_activity(d, _uid(), "upload", {"track_id": tid, "filename": r["filename"]})
     return jsonify(job_id=jid, track_id=tid), 201

@@ -118,7 +118,7 @@ def audio_hash(c, src) -> str | None:
 
 def measure_loudness(c, src):
     try:
-        r = run([_bin(c, "ffmpeg"), "-nostdin", "-hide_banner", "-i", str(src), "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"], timeout=900)
+        r = run([_bin(c, "ffmpeg"), "-nostdin", "-hide_banner", "-nostats", "-i", str(src), "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"], timeout=900)
         m = re.search(rb"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr, re.S)
         if not m:
             return None
@@ -208,6 +208,19 @@ def _dominant_color(img) -> str:
     return "#%02x%02x%02x" % best
 
 
+DECODE_MAX = 1600   # largest stored size is 800 px; decoding bigger only costs memory
+
+
+def shrink_on_load(im):
+    """Let JPEG decode at reduced scale (DCT scaling): a 6000x6000 cover decodes as ~1500x1500,
+    using about 1/16 of the memory. Other formats are unaffected."""
+    if im.format == "JPEG":
+        try:
+            im.draft("RGB", (DECODE_MAX, DECODE_MAX))
+        except Exception:
+            pass
+
+
 def process_image(gs, data: bytes, kind="cover", owner_id=None) -> int:
     """Validate with Pillow, re-encode (strips metadata/polyglots), write 96/300/800 JPEGs. Returns image id."""
     from PIL import Image, UnidentifiedImageError
@@ -218,6 +231,7 @@ def process_image(gs, data: bytes, kind="cover", owner_id=None) -> int:
         im = Image.open(io.BytesIO(data))
         if im.format not in ("JPEG", "PNG", "WEBP", "GIF", "BMP"):
             raise ApiError(415, "invalid_image", "Unsupported image format.")
+        shrink_on_load(im)
         im.load()
     except ApiError:
         raise
@@ -569,27 +583,38 @@ TIER_BITRATE = {"normal": 128, "low": 64}
 
 def transcode_tier(gs, tid, tier) -> dict:
     """Return track_files row (dict) for cached on-demand transcode of tier (normal/low)."""
-    c, d = gs.cfg, gs.db
     key = (tid, tier)
-    with _tc_guard:
-        lock = _tc_locks.setdefault(key, threading.Lock())
-    with lock:
-        r = d.one("SELECT * FROM track_files WHERE track_id=? AND kind='cache' AND tier=?", (tid, tier))
-        if r and core.data_path(c, r["path"]).exists():
-            d.x("UPDATE track_files SET last_access=? WHERE id=?", (now(), r["id"]))
-            return dict(r)
-        main = d.one("SELECT * FROM track_files WHERE track_id=? AND kind='main'", (tid,))
-        if not main:
-            raise ApiError(404, "no_audio", "Audio not available.")
-        out = c.data / "cache" / f"{tid}_{tier}.m4a"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        convert_audio(c, core.data_path(c, main["path"]), out, "aac", TIER_BITRATE[tier])
-        if r:
-            d.x("DELETE FROM track_files WHERE id=?", (r["id"],))
-        cur = d.x("INSERT INTO track_files(track_id,kind,tier,path,mime,codec,bitrate,size,created_at,last_access) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                  (tid, "cache", tier, core.rel_path(c, out), "audio/mp4", "aac", TIER_BITRATE[tier] * 1000, out.stat().st_size, now(), now()))
-        enforce_cache_cap(gs, keep_id=cur.lastrowid)
-        return dict(d.one("SELECT * FROM track_files WHERE id=?", (cur.lastrowid,)))
+    with _tc_guard:                     # [lock, users]; dropped when nobody needs it, so the map stays small
+        ent = _tc_locks.setdefault(key, [threading.Lock(), 0])
+        ent[1] += 1
+    try:
+        with ent[0]:
+            return _transcode_locked(gs, tid, tier)
+    finally:
+        with _tc_guard:
+            ent[1] -= 1
+            if ent[1] <= 0 and _tc_locks.get(key) is ent:
+                del _tc_locks[key]
+
+
+def _transcode_locked(gs, tid, tier) -> dict:
+    c, d = gs.cfg, gs.db
+    r = d.one("SELECT * FROM track_files WHERE track_id=? AND kind='cache' AND tier=?", (tid, tier))
+    if r and core.data_path(c, r["path"]).exists():
+        d.x("UPDATE track_files SET last_access=? WHERE id=?", (now(), r["id"]))
+        return dict(r)
+    main = d.one("SELECT * FROM track_files WHERE track_id=? AND kind='main'", (tid,))
+    if not main:
+        raise ApiError(404, "no_audio", "Audio not available.")
+    out = c.data / "cache" / f"{tid}_{tier}.m4a"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    convert_audio(c, core.data_path(c, main["path"]), out, "aac", TIER_BITRATE[tier])
+    if r:
+        d.x("DELETE FROM track_files WHERE id=?", (r["id"],))
+    cur = d.x("INSERT INTO track_files(track_id,kind,tier,path,mime,codec,bitrate,size,created_at,last_access) VALUES (?,?,?,?,?,?,?,?,?,?)",
+              (tid, "cache", tier, core.rel_path(c, out), "audio/mp4", "aac", TIER_BITRATE[tier] * 1000, out.stat().st_size, now(), now()))
+    enforce_cache_cap(gs, keep_id=cur.lastrowid)
+    return dict(d.one("SELECT * FROM track_files WHERE id=?", (cur.lastrowid,)))
 
 
 def enforce_cache_cap(gs, keep_id=None):

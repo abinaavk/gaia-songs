@@ -68,5 +68,13 @@ export const qs = (obj) => {
 };
 
 export const coverUrl = (id, size = 300) => (id ? `/api/covers/${id}?size=${size}` : null);
-export const streamUrl = (id, quality = 'high') => `/api/tracks/${id}/stream?quality=${quality}`;
+/** 'auto' picks a tier from the connection: Low with Data Saver or a slow link, Normal on mobile data, High otherwise. */
+export function resolveQuality(quality, conn = typeof navigator !== 'undefined' ? navigator.connection : null) {
+  if (quality !== 'auto') return quality || 'high';
+  if (!conn) return 'high';
+  if (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '')) return 'low';
+  if (conn.type === 'cellular' || conn.effectiveType === '3g') return 'normal';
+  return 'high';
+}
+export const streamUrl = (id, quality = 'high') => `/api/tracks/${id}/stream?quality=${resolveQuality(quality)}`;
 export const friendly = (e) => (e && e.message) || 'Something went wrong.';

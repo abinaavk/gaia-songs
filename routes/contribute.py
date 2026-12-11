@@ -8,12 +8,45 @@ import core
 import workers
 from auth import is_admin, login_required
 from core import ApiError, cfg, db, gs, jload, now
-from routes import common
+from routes import common, uploads
 
 bp = Blueprint("contribute", __name__)
 
 RATE_LIMIT = 20          # contributions per user per hour
 RATE_WINDOW = 3600
+
+
+def _check(d, c, uid, meta, rights):
+    """Shared checks for both contribution paths (single request and chunked upload)."""
+    if not core.get_setting(d, "allow_contribute"):
+        raise ApiError(403, "contributions_closed", "Contributions are currently disabled.")
+    core.require_disk(c)
+    # Contributors must attest to their rights; admins review the claim before anything becomes public.
+    if not rights or not rights.get("confirmed"):
+        raise ApiError(422, "rights_required", "Confirm that you have the rights to share this recording.")
+    if not (rights.get("basis") or rights.get("licence")):
+        raise ApiError(422, "rights_required", "State the basis of your rights (own, licensed, public_domain or permission).")
+    ok, retry = core.rate_hit(d, f"contribute:{uid}", RATE_LIMIT, RATE_WINDOW)
+    if not ok:
+        raise ApiError(429, "rate_limited", "Too many contributions; try again later.", retry_after=retry)
+
+
+def _submit(d, uid, path, filename, meta, rights, cover_bytes=None):
+    try:
+        tid, jid = workers.submit_file(gs(), uid, path, filename, meta=meta, rights=rights, after="draft", submission=True)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    if cover_bytes:
+        try:
+            iid = common.make_image(gs(), cover_bytes, "cover", uid)
+            d.x("UPDATE tracks SET cover_id=? WHERE id=?", (iid, tid))
+        except ApiError:
+            pass                                             # a bad optional cover never blocks the contribution
+    sub = d.one("SELECT id FROM submissions WHERE track_id=?", (tid,))
+    core.log_activity(d, uid, "contribute", {"track_id": tid, "submission_id": sub["id"], "filename": filename})
+    core.audit(d, "contribute.submit", tid, {"submission_id": sub["id"], "job_id": jid}, user_id=uid)
+    return jsonify(submission_id=sub["id"], job_id=jid, track_id=tid), 201
 
 
 @bp.post("/api/contribute")
@@ -26,36 +59,27 @@ def contribute():
     f = request.files.get("file")
     if not f:
         raise ApiError(400, "no_file", "Attach an audio file as multipart field 'file'.")
-    core.require_disk(c)
     meta, rights = common.request_meta_and_rights(request.form)
-    # Contributors must attest to their rights; admins review the claim before anything becomes public.
-    if not rights or not rights.get("confirmed"):
-        raise ApiError(422, "rights_required", "Confirm that you have the rights to share this recording.")
-    if not (rights.get("basis") or rights.get("licence")):
-        raise ApiError(422, "rights_required", "State the basis of your rights (own, licensed, public_domain or permission).")
-    ok, retry = core.rate_hit(d, f"contribute:{uid}", RATE_LIMIT, RATE_WINDOW)
-    if not ok:
-        raise ApiError(429, "rate_limited", "Too many contributions; try again later.", retry_after=retry)
+    _check(d, c, uid, meta, rights)
     common.audio_ext(f.filename or "")                      # cheap extension check before streaming to disk
     tmp = common.save_upload(f, c)
     path = common.staged_copy(tmp, f.filename)
     cover = request.files.get("cover")
     cover_bytes = cover.read(workers.MAX_IMAGE_BYTES + 1) if cover else None
-    try:
-        tid, jid = workers.submit_file(gs(), uid, path, f.filename, meta=meta, rights=rights, after="draft", submission=True)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-    if cover_bytes:
-        try:
-            iid = common.make_image(gs(), cover_bytes, "cover", uid)
-            d.x("UPDATE tracks SET cover_id=? WHERE id=?", (iid, tid))
-        except ApiError:
-            pass                                             # a bad optional cover never blocks the contribution
-    sub = d.one("SELECT id FROM submissions WHERE track_id=?", (tid,))
-    core.log_activity(d, uid, "contribute", {"track_id": tid, "submission_id": sub["id"], "filename": f.filename})
-    core.audit(d, "contribute.submit", tid, {"submission_id": sub["id"], "job_id": jid}, user_id=uid)
-    return jsonify(submission_id=sub["id"], job_id=jid, track_id=tid), 201
+    return _submit(d, uid, path, f.filename, meta, rights, cover_bytes)
+
+
+@bp.post("/api/contribute/uploads/<up>/complete")
+@login_required
+def contribute_upload(up):
+    """Finish a chunked upload (see routes/uploads.py) as a contribution. Body: {metadata fields, rights}."""
+    d, c = db(), cfg()
+    uid = g.user["id"]
+    meta, rights = common.request_meta_and_rights(core.body())
+    uploads.require_complete(d, c, up)                       # before the rate limit counts this attempt
+    _check(d, c, uid, meta, rights)
+    r, staged = uploads.take_complete(d, c, up)
+    return _submit(d, uid, staged, r["filename"], meta, rights)
 
 
 @bp.get("/api/contribute/mine")

@@ -9,6 +9,7 @@ import { get } from '../lib/api';
 import { parseLrc, activeLine } from '../player/lrc';
 import { SeekBar, Transport, VolumeControl, LikeButton, ConnectButton, ArtistLinks, SleepButton, usePosition } from './PlayerParts';
 import { useMedia } from '../lib/hooks';
+import { useSwipe } from '../lib/swipe';
 
 function Lyrics({ track }) {
   const [data, setData] = useState({ id: null, lrc: '', text: '', loading: true });
@@ -51,6 +52,8 @@ export default function NowPlaying() {
   const rp = useStore(uiStore, (x) => x.rightPanel);
   const t = s?.track;
   const ref = useRef(null);
+  // Swipe down to close on phones; not from the seek bar, volume or the lyrics, which scroll.
+  const swipe = useSwipe({ down: () => setUi({ npOpen: false }) }, { ignore: 'input, [role="slider"], .np-lyr, .np-ctl' });
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape' && !uiStore.get().menu && !uiStore.get().dialog && !uiStore.get().deviceMenu) setUi({ npOpen: false }); };
@@ -61,7 +64,7 @@ export default function NowPlaying() {
   useEffect(() => { if (open && !t) setUi({ npOpen: false }); }, [open, t]);
   if (!open || !t) return null;
   return (
-    <div className="np" role="dialog" aria-label="Now playing" aria-modal="false" ref={ref} style={{ '--npc': t.color || '#2a2a2a' }} data-testid="now-playing">
+    <div className="np" role="dialog" aria-label="Now playing" aria-modal="false" ref={ref} style={{ '--npc': t.color || '#2a2a2a' }} data-testid="now-playing" {...swipe}>
       <div className="np-bg" aria-hidden="true" />
       <div className="np-inner">
         <div className="np-top">

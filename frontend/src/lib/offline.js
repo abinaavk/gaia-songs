@@ -1,6 +1,6 @@
 // Optional, user-initiated offline downloads via the Cache API. The service worker never caches /api.
 import { useSyncExternalStore } from 'react';
-import { streamUrl, coverUrl } from './api';
+import { streamUrl, coverUrl, resolveQuality } from './api';
 import { settingsStore } from './stores';
 
 const CACHE = 'gs-offline-v1';
@@ -26,7 +26,10 @@ function commit() {
 const subscribe = (f) => { subs.add(f); return () => subs.delete(f); };
 const getSnap = () => snapshot;
 
-const urlCache = new Map(); // id -> object URL
+// id -> object URL. Each one pins a whole song in memory, so only the last few stay alive: enough for the
+// playing track, the preloaded next one and a crossfade, without growing over a long offline session.
+const urlCache = new Map();
+const MAX_URLS = 4;
 function revoke(id) {
   const u = urlCache.get(id);
   if (u) { try { URL.revokeObjectURL(u); } catch { /* ignore */ } urlCache.delete(id); }
@@ -39,16 +42,27 @@ export async function usageBytes() { return Object.values(meta).reduce((s, m) =>
 
 export async function downloadTrack(track, quality) {
   if (!hasCaches()) throw new Error('Offline storage is not available in this browser.');
-  const q = quality || settingsStore.get().quality || 'high';
+  const q = resolveQuality(quality || settingsStore.get().quality || 'high');
   const capBytes = (Number(settingsStore.get().offlineCap) || 2048) * 1024 * 1024;
-  const res = await fetch(streamUrl(track.id, q), { credentials: 'same-origin' });
-  if (!res.ok) throw new Error('Could not download this track.');
-  const blob = await res.blob();
   const existing = meta[track.id] ? meta[track.id].bytes || 0 : 0;
   const used = (await usageBytes()) - existing;
-  if (used + blob.size > capBytes) throw new Error('Offline storage cap reached');
+  const res = await fetch(streamUrl(track.id, q), { credentials: 'same-origin' });
+  if (!res.ok) throw new Error('Could not download this track.');
+  const type = res.headers.get('content-type') || 'audio/mpeg';
+  const declared = Number(res.headers.get('content-length')) || 0;
+  if (declared && used + declared > capBytes) { try { await res.body?.cancel(); } catch { /* ignore */ } throw new Error('Offline storage cap reached'); }
   const c = await caches.open(CACHE);
-  await c.put(key(track.id), new Response(blob, { headers: { 'Content-Type': blob.type || res.headers.get('content-type') || 'audio/mpeg', 'Content-Length': String(blob.size) } }));
+  let size;
+  if (declared && res.body) {
+    // Stream straight into the cache so a whole song never sits in page memory as one blob.
+    await c.put(key(track.id), new Response(res.body, { headers: { 'Content-Type': type, 'Content-Length': String(declared) } }));
+    size = declared;
+  } else {
+    const blob = await res.blob();
+    if (used + blob.size > capBytes) throw new Error('Offline storage cap reached');
+    await c.put(key(track.id), new Response(blob, { headers: { 'Content-Type': blob.type || type, 'Content-Length': String(blob.size) } }));
+    size = blob.size;
+  }
   if (track.cover_id) {
     try {
       const cr = await fetch(coverUrl(track.cover_id, 300), { credentials: 'same-origin' });
@@ -56,7 +70,7 @@ export async function downloadTrack(track, quality) {
     } catch { /* cover is optional */ }
   }
   revoke(track.id);
-  meta = { ...meta, [track.id]: { id: track.id, track, bytes: blob.size, quality: q, ts: Date.now() } };
+  meta = { ...meta, [track.id]: { id: track.id, track, bytes: size, quality: q, ts: Date.now() } };
   commit();
   return meta[track.id];
 }
@@ -103,7 +117,7 @@ export async function clearAll() {
 }
 
 export async function getOfflineBlobUrl(id) {
-  if (urlCache.has(id)) return urlCache.get(id);
+  if (urlCache.has(id)) { const u = urlCache.get(id); urlCache.delete(id); urlCache.set(id, u); return u; }
   if (!hasCaches() || !meta[id]) return null;
   try {
     const c = await caches.open(CACHE);
@@ -111,6 +125,7 @@ export async function getOfflineBlobUrl(id) {
     if (!r) return null;
     const url = URL.createObjectURL(await r.blob());
     urlCache.set(id, url);
+    while (urlCache.size > MAX_URLS) revoke(urlCache.keys().next().value);
     return url;
   } catch { return null; }
 }
