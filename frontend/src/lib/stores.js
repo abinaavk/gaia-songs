@@ -65,7 +65,7 @@ export function applyTheme() {
   const ink = luminance(s.accent) > 0.4 ? '#04201c' : '#ffffff';
   r.style.setProperty('--accent-ink', ink);
   const m = document.querySelector('meta[name=theme-color]');
-  if (m) m.content = dark ? '#121212' : '#f3f3f3';
+  if (m) m.content = dark ? '#0b0f0e' : '#e9eeec';
 }
 function luminance(hex) {
   const n = parseInt(hex.slice(1), 16);

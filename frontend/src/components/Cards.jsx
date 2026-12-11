@@ -32,13 +32,15 @@ export function MediaCard({ kind, item }) {
   const onMenu = f.track ? (e) => openMenu(e, trackMenuItems(f.track)) : undefined;
   return (
     <div className="cardx" onContextMenu={onMenu} data-testid="media-card">
-      {f.covers && f.covers.length >= 4 ? <Mosaic ids={f.covers} /> : <Cover id={f.cover} color={f.color} round={f.round} icon={kind === 'playlists' ? 'playlist' : 'album'} />}
+      <div className="cardx-art">
+        {f.covers && f.covers.length >= 4 ? <Mosaic ids={f.covers} /> : <Cover id={f.cover} color={f.color} round={f.round} icon={kind === 'playlists' ? 'playlist' : 'album'} />}
+        {f.play && <button className="fab" aria-label={`Play ${f.title}`} onClick={(e) => { e.preventDefault(); f.play(); }}><Icon name="play" size={20} /></button>}
+      </div>
       <Link to={f.to} className="t ell" style={{ display: 'block' }} onClick={(e) => { if (f.to === '#') { e.preventDefault(); go('/'); } }}>
         <span className="ell" style={{ display: 'block' }}>{f.title}</span>
         <span className="sr-only"> ({kind.replace(/s$/, '')})</span>
       </Link>
       <div className="s">{f.sub}</div>
-      {f.play && <button className="fab" aria-label={`Play ${f.title}`} onClick={(e) => { e.preventDefault(); f.play(); }}><Icon name="play" size={20} /></button>}
     </div>
   );
 }

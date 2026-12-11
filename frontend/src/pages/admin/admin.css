@@ -2,7 +2,7 @@
 .adm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 8px; }
 .adm-stat-v { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
 .adm-check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; cursor: pointer; }
-.adm-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.adm-check input { width: 18px; height: 18px; accent-color: var(--accent-fg); }
 .adm-rights { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 14px 0 0; }
 .adm-rights legend { padding: 0 6px; font-weight: 700; font-size: 13px; }
 .adm-pager { justify-content: center; margin: 14px 0; }

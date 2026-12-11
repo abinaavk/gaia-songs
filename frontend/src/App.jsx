@@ -1,9 +1,11 @@
 import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useStore } from './lib/store';
-import { authStore, loadAuth, uiStore } from './lib/stores';
+import { authStore, loadAuth, uiStore, setUi } from './lib/stores';
 import { setNavigate } from './lib/nav';
-import { startPlayer, stopPlayer } from './player/sync';
+import { startPlayer, stopPlayer, playerStore } from './player/sync';
+import { hashColor } from './lib/fmt';
+import { useMedia } from './lib/hooks';
 import Sidebar from './shell/Sidebar';
 import TopBar from './shell/TopBar';
 import TabBar from './shell/TabBar';
@@ -43,13 +45,18 @@ function Shell() {
   const rp = useStore(uiStore, (s) => s.rightPanel);
   const hdr = useStore(uiStore, (s) => s.headerColor);
   const shortcuts = useStore(uiStore, (s) => s.shortcutsOpen);
+  const amb = useStore(playerStore, (s) => { const t = s.state?.track; return t ? (t.color || hashColor(String(t.album?.id ?? t.cover_id ?? t.id))) : null; });
+  const phone = useMedia('(max-width: 700px)');
   const scroller = useRef(null);
   useHotkeys();
+  // The queue opens as a full sheet on phones; don't bring back a sheet left open in an earlier visit.
+  useEffect(() => { if (phone && uiStore.get().rightPanel) setUi({ rightPanel: null }); }, []); // eslint-disable-line
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [loc.pathname]);
   const isAdmin = user && user.role === 'admin';
-  const style = { '--sb-w': `${collapsed ? 72 : sbw}px`, '--rp-w': rp ? '340px' : '0px' };
+  // --amb: the playing track's artwork colour, used to tint the player, queue and page headers.
+  const style = { '--sb-w': `${collapsed ? 84 : sbw}px`, '--rp-w': rp ? '360px' : '0px', ...(amb ? { '--amb': amb } : {}) };
   return (
-    <div className={`app ${collapsed ? 'sb-collapsed' : ''}`} style={style}>
+    <div className={`app ${collapsed ? 'sb-collapsed' : ''} ${amb ? '' : 'no-track'}`} style={style}>
       <a className="skip" href="#main">Skip to content</a>
       <Sidebar />
       <main className="main" id="main" tabIndex={-1}>
@@ -77,6 +84,7 @@ function Shell() {
           </Routes>
         </div>
       </main>
+      {rp && phone && <div className="sheet-back" aria-hidden="true" onClick={() => setUi({ rightPanel: null })} />}
       {rp && <QueuePanel />}
       <PlayerBar><TabBar /></PlayerBar>
       <NowPlaying />

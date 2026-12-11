@@ -55,16 +55,16 @@ export default function Sidebar() {
     <nav className="sidebar" aria-label="Main" data-testid="sidebar">
       <div className="sb-top">
         <Link to="/" className="sb-logo" aria-label="Gaia Songs home"><Logo text={!collapsed} /></Link>
-        <NavLink to="/" end className="nav-link" title="Home"><Icon name="home" size={24} /><span className="sb-label">Home</span></NavLink>
-        <NavLink to="/search" className="nav-link" title="Search"><Icon name="search" size={24} /><span className="sb-label">Search</span></NavLink>
+        <NavLink to="/" end className="nav-link" title="Home"><Icon name="home" size={24} /><span className="nav-text">Home</span></NavLink>
+        <NavLink to="/search" className="nav-link" title="Search"><Icon name="search" size={24} /><span className="nav-text">Search</span></NavLink>
       </div>
       <div className="sb-lib">
         <div className="sb-lib-head">
-          <Link to="/library" className="nav-link" style={{ padding: 8, minHeight: 36, flex: 1 }} title="Your Library"><Icon name="library" size={24} /><span className="sb-label">Your Library</span></Link>
+          <NavLink to="/library" className="nav-link" title="Library"><Icon name="library" size={24} /><span className="nav-text">Library</span></NavLink>
           <button className="icon-btn sb-label" aria-label="Create playlist or import" aria-haspopup="menu" onClick={createMenu} data-testid="create-playlist"><Icon name="plus" /></button>
-          <button className="icon-btn sb-label" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={collapsed} onClick={() => setUi({ sidebarCollapsed: !collapsed })} data-testid="sidebar-toggle"><Icon name={collapsed ? 'forward' : 'back'} /></button>
+          <button className="icon-btn sb-label sb-collapse" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-pressed={collapsed} onClick={() => setUi({ sidebarCollapsed: !collapsed })} data-testid="sidebar-toggle"><Icon name={collapsed ? 'forward' : 'back'} /></button>
         </div>
-        {collapsed && <button className="icon-btn" style={{ alignSelf: 'center' }} aria-label="Expand sidebar" onClick={() => setUi({ sidebarCollapsed: false })}><Icon name="forward" /></button>}
+        {collapsed && <button className="icon-btn sb-collapse" style={{ alignSelf: 'center' }} aria-label="Expand sidebar" title="Expand sidebar ([)" onClick={() => setUi({ sidebarCollapsed: false })}><Icon name="forward" /></button>}
         <div className="sb-filters" role="group" aria-label="Filter library">
           {FILTERS.map(([id, label]) => <button key={id} className={`chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setUi({ libFilter: id })}>{label}</button>)}
         </div>
