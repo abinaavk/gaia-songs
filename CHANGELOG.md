@@ -15,6 +15,15 @@ All notable changes to this project are documented here. Format follows
 - Phone: a floating four-tab bar (Home, Search, Library, You), a floating mini player, a full player you can scroll down to the lyrics, and the queue as a sheet over the full player.
 - Tablets and the collapsed sidebar use a navigation rail with labels.
 - Shortcuts: 0 to 9 jump through the track, [ collapses or expands the sidebar.
+- The admin dashboard opens on what needs your attention (drafts to publish, contributions to review, failed jobs), and admin settings use plain labels grouped by topic.
+
+### Fixed
+- Songs an admin uploads now go live. The upload page has one "Details for these uploads" box where you tick the rights confirmation once for the batch, and each song publishes itself as soon as it finishes processing. Before, every upload stayed a hidden draft, so listeners saw an empty library.
+- "Publish all" now says how many songs were published and why the rest were not, instead of reporting success when every publish failed. Publishing a song without the rights box ticked opens its editor instead of failing quietly.
+- Pressing play plays on the device you are using. Before, it could send the song to another tab or phone that was no longer open.
+- Two tabs in the same browser no longer share one player, so a song no longer plays twice.
+- The player no longer stops working after many sign-ins: devices not seen for two weeks are forgotten, and a full device list makes room for the new tab.
+- Drafts show a "Not published" tag in the admin track list.
 
 ### Changed
 - Upload chunks are streamed to disk in small pieces instead of being read into memory whole, with per-chunk and per-user limits.

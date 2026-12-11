@@ -101,6 +101,26 @@ def test_device_limit(world):
     assert c.post("/api/devices/register", json={"name": "one too many"}).status_code == 429
 
 
+def test_full_device_list_makes_room_for_a_new_tab(world, clock):
+    app, c, uid, ids = world
+    first = [reg(c, f"d{i}") for i in range(ps.MAX_DEVICES)]
+    cmd(c, first[0], "play", track_ids=ids[:2])            # the active device must survive
+    clock.advance(ps.DEVICE_TIMEOUT + 60)
+    hb(c, first[0])
+    new = reg(c, "new tab")                                  # the oldest offline device makes room
+    have = {d["id"] for d in state(c)["devices"]}
+    assert new in have and first[0] in have and len(have) == ps.MAX_DEVICES
+    assert first[1] not in have
+
+
+def test_long_unseen_devices_are_forgotten(world, clock):
+    app, c, uid, ids = world
+    old = reg(c, "old laptop")
+    clock.advance(ps.STALE_DEVICE_S + 10)
+    reg(c, "phone")
+    assert old not in {d["id"] for d in state(c)["devices"]}
+
+
 def test_command_requires_registered_device(world):
     app, c, uid, ids = world
     assert cmd(c, "nope", "pause", expect=400)["error"] == "unknown_device"

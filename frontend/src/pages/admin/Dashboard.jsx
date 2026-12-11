@@ -1,37 +1,12 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Async, SkeletonRows } from '../../components/States';
+import Icon from '../../components/Icon';
 import { useApi } from '../../lib/hooks';
-import { PageTitle, Stat, humanKey, fmtVal } from './common';
+import { bytes, ago } from '../../lib/fmt';
+import { PageTitle, Stat, fmtVal, humanKey } from './common';
 
-function ListCard({ title, items }) {
-  return (
-    <section className="card" aria-label={humanKey(title)}>
-      <h3 style={{ marginBottom: 8 }}>{humanKey(title)}</h3>
-      {!items.length ? <p className="muted">Nothing to show yet.</p> : (
-        <ul className="adm-list">
-          {items.slice(0, 12).map((it, i) => {
-            if (it == null || typeof it !== 'object') return <li key={i}>{fmtVal(it)}</li>;
-            const label = it.title || it.name || it.label || it.filename || it.type || it.day || it.id || `#${i + 1}`;
-            const sub = it.artist ? (it.artist.name || it.artist) : it.status || it.detail || it.created_at || '';
-            const val = it.count ?? it.plays ?? it.play_count ?? it.value ?? it.total;
-            return <li key={i}><span style={{ flex: 1, minWidth: 0 }}><span className="ell" style={{ display: 'block' }}>{String(label)}</span>{sub && typeof sub !== 'object' && <span className="muted ell" style={{ display: 'block', fontSize: 12 }}>{String(sub)}</span>}</span>{val != null && <strong>{fmtVal(val)}</strong>}</li>;
-          })}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function ObjectCard({ title, obj }) {
-  return (
-    <section className="card" aria-label={humanKey(title)}>
-      <h3 style={{ marginBottom: 8 }}>{humanKey(title)}</h3>
-      <ul className="adm-list">
-        {Object.entries(obj).map(([k, v]) => <li key={k}><span style={{ flex: 1 }}>{humanKey(k)}</span><strong>{fmtVal(v)}</strong></li>)}
-      </ul>
-    </section>
-  );
-}
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export default function Dashboard() {
   const state = useApi('/api/admin/dashboard');
@@ -40,20 +15,62 @@ export default function Dashboard() {
       <PageTitle title="Dashboard" />
       <Async state={state} skeleton={<SkeletonRows n={4} />}>
         {(d) => {
-          const entries = Object.entries(d || {});
-          const scalars = entries.filter(([, v]) => v == null || typeof v !== 'object');
-          const lists = entries.filter(([, v]) => Array.isArray(v));
-          const objs = entries.filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
-          const flat = objs.filter(([, v]) => Object.values(v).every((x) => x == null || typeof x !== 'object'));
-          const nested = objs.filter((o) => !flat.includes(o));
+          const t = d.tracks || {};
+          const j = d.jobs || {};
+          const todo = [];
+          if (t.draft) todo.push({ to: '/admin/tracks?status=draft', icon: 'album', text: `${plural(t.draft, 'song')} uploaded but not published yet`, cta: 'Review and publish' });
+          if (d.pending_submissions) todo.push({ to: '/admin/submissions?status=pending', icon: 'list', text: `${plural(d.pending_submissions, 'contribution')} waiting for review`, cta: 'Review' });
+          if (t.failed || j.failed) todo.push({ to: '/admin/jobs', icon: 'warn', text: `${plural((t.failed || 0) + (j.failed || 0), 'upload')} failed to convert`, cta: 'See what went wrong' });
+          if (d.ffmpeg === false) todo.push({ to: null, icon: 'warn', text: 'ffmpeg is missing, so uploads cannot be converted. Install it on the server.' });
+          if (d.disk && d.disk.level && d.disk.level !== 'ok') todo.push({ to: null, icon: 'warn', text: `The disk is ${Math.round(d.disk.percent)}% full (${bytes(d.disk.free_bytes)} free).` });
           return (
             <>
-              {scalars.length > 0 && <div className="adm-grid" data-testid="dashboard-stats">{scalars.map(([k, v]) => <Stat key={k} label={humanKey(k)} value={fmtVal(v)} />)}</div>}
-              <div className="adm-two" style={{ marginTop: 16 }}>
-                {flat.map(([k, v]) => <ObjectCard key={k} title={k} obj={v} />)}
-                {lists.map(([k, v]) => <ListCard key={k} title={k} items={v} />)}
-                {nested.map(([k, v]) => <section className="card" key={k}><h3>{humanKey(k)}</h3><pre className="adm-pre">{JSON.stringify(v, null, 2)}</pre></section>)}
+              <section className="card adm-todo" aria-label="Needs your attention">
+                {todo.length ? (
+                  <>
+                    <h3>Needs your attention</h3>
+                    <ul>
+                      {todo.map((x) => (
+                        <li key={x.text}>
+                          <Icon name={x.icon} size={18} />
+                          <span className="grow">{x.text}</span>
+                          {x.to && <Link className="btn btn-sm" to={x.to}>{x.cta}</Link>}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="adm-allgood"><Icon name="check" size={18} /> Everything is up to date. <Link to="/admin/upload">Upload songs</Link></p>
+                )}
+              </section>
+              <div className="adm-grid" data-testid="dashboard-stats">
+                <Stat label="Published songs" value={fmtVal(t.published ?? 0)} />
+                <Stat label="Drafts" value={fmtVal(t.draft ?? 0)} />
+                <Stat label="Albums" value={fmtVal(d.albums)} />
+                <Stat label="Artists" value={fmtVal(d.artists)} />
+                <Stat label="People" value={fmtVal(d.users)} />
+                <Stat label="Active this week" value={fmtVal(d.active_users_7d)} />
+                <Stat label="Plays this week" value={fmtVal(d.plays_7d)} />
+                <Stat label="Music on disk" value={bytes(d.storage_bytes || 0)} />
+                {d.disk && <Stat label="Free disk space" value={bytes(d.disk.free_bytes)} />}
+                <Stat label="Converting now" value={fmtVal((j.queued || 0) + (j.running || 0))} />
               </div>
+              {Array.isArray(d.recent_audit) && d.recent_audit.length > 0 && (
+                <section className="card" style={{ marginTop: 16 }} aria-label="Recent admin actions">
+                  <div className="row"><h3 style={{ margin: 0 }}>Recent admin actions</h3><span className="spacer" /><Link to="/admin/audit" className="btn btn-sm">Audit log</Link></div>
+                  <ul className="adm-list" style={{ marginTop: 8 }}>
+                    {d.recent_audit.slice(0, 8).map((a) => (
+                      <li key={a.id}>
+                        <span style={{ flex: 1, minWidth: 0 }}>
+                          <span className="ell" style={{ display: 'block' }}>{humanKey(String(a.action).replace(/\./g, ' '))}</span>
+                          <span className="muted ell" style={{ display: 'block', fontSize: 12 }}>{a.actor?.display_name || a.actor?.email || 'Token'} · {ago(a.ts)}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>Gaia Songs {d.version}</p>
             </>
           );
         }}

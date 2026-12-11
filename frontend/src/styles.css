@@ -595,3 +595,6 @@ kbd { font: 600 11px var(--font); background: var(--elev2); border: 1px solid va
 .cardx > a.t:focus-visible { outline: none; }
 .cardx:has(> a.t:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .cardx > a.t:hover { text-decoration: none; }
+.tag-draft { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: 1px;
+  color: var(--warn); background: color-mix(in oklab, var(--warn) 16%, transparent); }
+[data-theme=light] .tag-draft { color: color-mix(in oklab, var(--warn) 50%, #000); }
