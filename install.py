@@ -83,10 +83,11 @@ def check_ffmpeg() -> bool:
             ok = False
             say(f"      {name}: NOT FOUND")
     if not ok:
-        say("\n  ffmpeg and ffprobe are needed to import and convert audio. Install them:")
+        say("\n  ffmpeg is optional. Uploads are stored as they are and play without it. Install it only if you want")
+        say("  the server to convert uploads (Admin > Settings > Audio files), or to import videos or URLs:")
         say(ffmpeg_help())
         say("  or point to them with GSONGS_FFMPEG=/path/ffmpeg and GSONGS_FFPROBE=/path/ffprobe.")
-        say("  Installation will continue; uploads will fail until ffmpeg is available.\n")
+        say("  Installation will continue.\n")
     return ok
 
 

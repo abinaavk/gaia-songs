@@ -18,6 +18,11 @@ def _fake(path, body):
     return path
 
 
+def _convert_on(app):
+    import core
+    core.set_setting(app.extensions["gs"].db, "process_audio", True)
+
+
 def _upload(admin_client, path, name="song.mp3"):
     data = path.read_bytes()
     up = admin_client.post("/api/admin/uploads", json={"filename": name, "size": len(data)}).get_json()
@@ -51,6 +56,7 @@ def test_ingest_reports_stage_and_progress(admin_client, app, db, tmp_path, capl
         rep = real(gs_, job)
         return lambda stage, progress=None, force=False: (stages.append((stage, progress)), rep(stage, progress, force))[1]
 
+    _convert_on(app)
     workers.job_reporter, saved = spy, real
     try:
         out = _upload(admin_client, make_audio(tmp_path / "p.mp3", seconds=3, freq=611))
@@ -116,6 +122,7 @@ def test_stuck_job_can_be_retried_by_an_admin(admin_client, app, db, tmp_path):
 @needs_ffmpeg
 def test_failed_processing_keeps_the_upload_for_a_retry(admin_client, app, db, tmp_path, monkeypatch):
     gs = app.extensions["gs"]
+    _convert_on(app)
     out = _upload(admin_client, make_audio(tmp_path / "k.mp3", seconds=2, freq=733))
     src = workers.jload(db.one("SELECT payload FROM upload_jobs WHERE id=?", (out["job_id"],))["payload"], {})["src"]
 

@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 - Python 3.10 or newer (`python3-venv` on Debian/Ubuntu).
-- ffmpeg and ffprobe on `PATH` (or `GSONGS_FFMPEG` / `GSONGS_FFPROBE`). `sudo apt install ffmpeg`, `brew install ffmpeg`, or `winget install Gyan.FFmpeg`.
+- Optional: ffmpeg and ffprobe on `PATH` (or `GSONGS_FFMPEG` / `GSONGS_FFPROBE`). Songs are stored and played as uploaded without them. Install them only to convert uploads on a stronger server, or to import video files or URLs: `sudo apt install ffmpeg`, `brew install ffmpeg`, or `winget install Gyan.FFmpeg`.
 - Node 20+ only to build the frontend (`npm ci && npm run build` creates `dist/`).
 - Disk: the library, the transcode cache (default 2 GB) and temporary upload space.
 

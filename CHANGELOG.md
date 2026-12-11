@@ -5,7 +5,13 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+- Uploads are no longer converted. Each song is stored exactly as uploaded, its tags, cover and volume level are read with mutagen, and it plays within a second. A 5.5-minute song used to take about 23 seconds of ffmpeg work on 4 cores; now it takes well under one. Streams use the uploaded file with range requests.
+- Conversion with ffmpeg is now an opt-in setting for stronger servers (Admin > Settings > Audio files > Convert uploads with ffmpeg). While it is off, the streaming quality setting and the Reconvert buttons are hidden, and ffmpeg is not needed at all.
+- Familiar layout, drawn from scratch with Gaia Songs' own colours and icons: a near-black canvas, flat player bar, a Now playing side panel on PC (cover, artist, credits, next in queue) beside the queue, filter chips on Home, and a flat bottom tab bar on phones.
+
 ### Added
+- Contract test that checks every API path the web app calls exists on the server with the method it uses, and an end-to-end API test of a listener's whole journey (upload, publish, home, search, album and artist, stream, queue, playlists, liked songs) on a server without ffmpeg.
 - Contributors can upload several songs at once, by drag and drop or the phone's file picker. Each file is sent in resumable 5 MB chunks that start right away, survive dropped connections and continue after a page reload. Title and artist are optional per file; album, genres and rights apply to the whole batch.
 - Shared chunked upload API at `/api/uploads` for every signed-in user, plus `POST /api/contribute/uploads/<id>/complete`.
 - Files are checked for type and size before uploading, and the screen stays awake while uploads run.

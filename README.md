@@ -13,7 +13,7 @@ A small, self-hosted music server and web player for music you have the right to
 ## Features
 
 - Library: albums, artists, genres, playlists (including smart playlists), likes, synced lyrics, fast full-text search.
-- Admin uploads: chunked and resumable, converted in the background with ffmpeg, covers and loudness analysed. Optional original, Opus and FLAC copies.
+- Admin uploads: chunked and resumable. Each song is stored exactly as uploaded and plays within a second; title, artist, album, cover and volume level come from the file's own tags. No conversion runs, so a small server copes. On a stronger server you can turn on conversion with ffmpeg (Admin > Settings > Audio files) for AAC quality levels, loudness measuring and Opus or FLAC copies.
 - `/contribute`: any signed-in user can submit a track with rights details. Nothing is public until an admin reviews and approves it.
 - Accounts: email and password, optional Google sign-in, invites, password reset, per-device sessions.
 - Device remote and volume control: any signed-in device can see your other devices, transfer playback, and play, pause, seek, skip and change volume on the active one.
@@ -27,7 +27,7 @@ A small, self-hosted music server and web player for music you have the right to
 
 ## Quick start
 
-Requirements: Python 3.10+, ffmpeg and ffprobe, Node 20+ only if you want to rebuild the frontend.
+Requirements: Python 3.10+. ffmpeg and ffprobe are optional (only for conversion, video files and URL import). Node 20+ only if you want to rebuild the frontend.
 
 ```bash
 git clone <your-fork-url> gaia-songs && cd gaia-songs
@@ -177,7 +177,7 @@ Back up `data/gaia.db` first. See CHANGELOG.md.
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Uploads fail with `ffmpeg_missing` | Install ffmpeg and ffprobe or set `GSONGS_FFMPEG` / `GSONGS_FFPROBE`. |
+| Uploads fail with `ffmpeg_missing` | Only conversion, video files and URL import need ffmpeg. Turn conversion off in Admin > Settings, or install ffmpeg and ffprobe or set `GSONGS_FFMPEG` / `GSONGS_FFPROBE`. |
 | `403 csrf` from a script | Browser-style calls need header `X-Request: GaiaSongs`. Use a bearer token on `/api/v1` instead. |
 | Cannot stay logged in over HTTPS | Set `GSONGS_SECURE_COOKIE=1`; with HTTP leave it off. |
 | Every user shares one IP in logs or gets rate limited together | Set `GSONGS_TRUST_PROXY=1` behind a proxy. |

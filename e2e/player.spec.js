@@ -48,7 +48,7 @@ test.describe('playback', () => {
   test('now playing view has no serious a11y issues', async ({ page }, testInfo) => {
     await playRow(page, 0);
     await controls(page, testInfo);
-    if (!isPhone(testInfo)) { await page.getByRole('button', { name: 'Now playing view' }).click(); await expect(page.getByTestId('now-playing')).toBeVisible(); }
+    if (!isPhone(testInfo)) { await page.getByRole('button', { name: 'Lyrics' }).click(); await expect(page.getByTestId('now-playing')).toBeVisible(); }
     await axe(page);
   });
 });

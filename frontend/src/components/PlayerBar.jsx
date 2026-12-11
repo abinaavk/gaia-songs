@@ -63,7 +63,8 @@ export default function PlayerBar({ children }) {
         </div>
         <div className="pl-mid player-full"><Transport /><SeekBar /></div>
         <div className="pl-right player-full">
-          <button className="icon-btn" aria-label="Now playing view" onClick={() => setUi({ npOpen: true })} disabled={!t}><Icon name="lyrics" /></button>
+          <button className={`icon-btn ${rp === 'details' ? 'on' : ''}`} aria-label="Now playing view" aria-pressed={rp === 'details'} onClick={() => setUi({ rightPanel: rp === 'details' ? null : 'details' })} disabled={!t} data-testid="np-view-toggle"><Icon name="nowplaying" /></button>
+          <button className="icon-btn" aria-label="Lyrics" onClick={() => setUi({ npOpen: true })} disabled={!t}><Icon name="lyrics" /></button>
           <button className={`icon-btn ${rp === 'queue' ? 'on' : ''}`} aria-label="Queue" aria-pressed={rp === 'queue'} onClick={() => setUi({ rightPanel: rp === 'queue' ? null : 'queue' })} data-testid="queue-toggle"><Icon name="queue" /></button>
           <SleepButton />
           <ConnectButton />

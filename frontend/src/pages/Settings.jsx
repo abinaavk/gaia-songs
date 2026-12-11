@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../lib/store';
-import { settingsStore, updateSettings, applyTheme, ACCENTS, setUi, toast, toastError } from '../lib/stores';
+import { settingsStore, authStore, updateSettings, applyTheme, ACCENTS, setUi, toast, toastError } from '../lib/stores';
 import { api } from '../lib/api';
 import { bytes } from '../lib/fmt';
 import { useDocTitle } from '../lib/hooks';
@@ -133,6 +133,7 @@ function DataSection() {
 export default function Settings() {
   useDocTitle('Settings');
   const s = useStore(settingsStore);
+  const transcodes = useStore(authStore, (a) => a.config?.transcoding !== false);
   const set = (patch, theme) => { updateSettings(patch); if (theme) applyTheme(); };
   const custom = /^#[0-9a-f]{6}$/i.test(s.accent) ? s.accent : '#2dd4bf';
   return (
@@ -172,12 +173,18 @@ export default function Settings() {
         </div>
         <Toggle id="set-gapless" label="Gapless playback" hint="Remove silence between tracks" checked={s.gapless} onChange={(v) => set({ gapless: v })} testid="settings-gapless" />
         <Toggle id="set-norm" label="Normalize volume" hint="Use ReplayGain so tracks play at a similar loudness" checked={s.normalize} onChange={(v) => set({ normalize: v })} testid="settings-normalize" />
-        <div className="set-row">
-          <label htmlFor="set-quality" className="set-label"><span>Streaming quality</span></label>
-          <select id="set-quality" className="select" value={s.quality} onChange={(e) => set({ quality: e.target.value })} data-testid="settings-quality">
-            {QUALITIES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-          </select>
-        </div>
+        {transcodes ? (
+          <div className="set-row">
+            <label htmlFor="set-quality" className="set-label"><span>Streaming quality</span></label>
+            <select id="set-quality" className="select" value={s.quality} onChange={(e) => set({ quality: e.target.value })} data-testid="settings-quality">
+              {QUALITIES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+            </select>
+          </div>
+        ) : (
+          <div className="set-row">
+            <span className="set-label"><span>Streaming quality</span><span className="hint muted">Songs play exactly as they were uploaded</span></span>
+          </div>
+        )}
       </Section>
 
       <Offline s={s} />

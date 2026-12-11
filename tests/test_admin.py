@@ -128,7 +128,18 @@ def test_bulk(admin_client, app):
     assert admin_client.post("/api/admin/tracks/bulk", json={"ids": [a], "action": "nuke"}).status_code == 422
 
 
+def test_reconvert_off_by_default(admin_client, app):
+    t = seed_track(app, "R0", status="published")
+    r = admin_client.post(f"/api/admin/tracks/{t}/reconvert")
+    assert r.status_code == 409 and r.get_json()["error"] == "conversion_off"
+
+
 def test_reconvert_needs_original(admin_client, app, db):
+    import core
+    gs_ = app.extensions["gs"]
+    core.set_setting(gs_.db, "process_audio", True)
+    if not core.transcoding(gs_):
+        pytest.skip("ffmpeg not available")
     t = seed_track(app, "R", status="published")
     assert admin_client.post(f"/api/admin/tracks/{t}/reconvert").status_code == 409
     db.x("INSERT INTO track_files(track_id,kind,path,mime,size,created_at,last_access) VALUES (?,?,?,?,?,?,?)",

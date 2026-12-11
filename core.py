@@ -320,6 +320,7 @@ def to_int(v, default=None):
 # --------------------------------------------------------------------------- settings
 DEFAULT_SETTINGS = {
     "registration": None,          # None -> use env
+    "process_audio": False,        # False: store uploads as they are, no ffmpeg; True: convert to AAC and make quality tiers
     "keep_original": True,
     "make_opus": False,
     "make_flac": False,
@@ -335,6 +336,11 @@ def get_settings(d: Database) -> dict:
     for r in d.q("SELECT key,value FROM settings"):
         out[r["key"]] = jload(r["value"])
     return out
+
+
+def transcoding(gs) -> bool:
+    """Whether uploads are converted and quality tiers made. Off by default, and always off without ffmpeg."""
+    return bool(gs.cfg.ffmpeg) and bool(get_setting(gs.db, "process_audio"))
 
 
 def get_setting(d: Database, key):

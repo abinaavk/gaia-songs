@@ -211,8 +211,12 @@ def download_audio(gs, url: str):
         ext = Path(name).suffix.lower()
         if ext not in workers.ALLOWED_EXT:
             # derive extension from detected content
-            info = workers.probe(c, tmp)
-            fmts = (info.get("format", {}).get("format_name") or "")
+            light = workers.light_probe(tmp)
+            if light:
+                fmts = {"mp4": "mov"}.get(light["format"], light["format"])
+            else:
+                info = workers.probe(c, tmp) if c.ffprobe else {}
+                fmts = (info.get("format", {}).get("format_name") or "")
             ext = ".mp3" if "mp3" in fmts else ".flac" if "flac" in fmts else ".wav" if "wav" in fmts else ".m4a" if "mov" in fmts else ".ogg" if "ogg" in fmts else ".aiff" if "aiff" in fmts else ".bin"
             name = Path(name).stem[:100] + ext
         final = tmp.with_suffix(ext)

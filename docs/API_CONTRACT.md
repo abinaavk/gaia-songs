@@ -7,7 +7,7 @@ Only `published` tracks are visible to non-admins. IDs are integers. Track objec
 Cover image: `GET /api/covers/<id>?size=96|300|800`. Artist image: `/api/covers/<image_id>` too.
 
 ## Auth  (/api/auth)
-- GET  /api/auth/config -> {registration, google:bool, setup_needed:bool}
+- GET  /api/auth/config -> {registration, google:bool, setup_needed:bool, transcoding:bool}  (transcoding false: every quality streams the uploaded file)
 - GET  /api/me -> {user:{id,email,display_name,avatar_id,role,google_linked,has_password}} | 401
 - POST /api/auth/login {email,password}; POST /api/auth/register {email,password,display_name,invite}; POST /api/auth/logout; POST /api/auth/logout-all
 - GET  /api/auth/google/start -> 302 ; GET /api/auth/google/callback ; POST /api/auth/google/link {password}

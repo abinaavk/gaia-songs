@@ -6,7 +6,8 @@ import { Async, Empty, SkeletonRows } from '../../components/States';
 import { get, post, del, qs } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { dur, dateOnly } from '../../lib/fmt';
-import { toast, toastError } from '../../lib/stores';
+import { toast, toastError, authStore } from '../../lib/stores';
+import { useStore } from '../../lib/store';
 import { PageTitle, Field, StatusBadge, Pager, toList, totalOf, nameOf, useDebouncedState } from './common';
 import TrackEditModal from './TrackEditModal';
 
@@ -18,6 +19,7 @@ export default function Tracks() {
   const [status, setStatus] = useState(() => sp.get('status') || '');
   const [q, setQ, dq] = useDebouncedState('');
   const [offset, setOffset] = useState(0);
+  const transcodes = useStore(authStore, (a) => a.config?.transcoding !== false);
   const [sel, setSel] = useState(new Set());
   const [confirm, setConfirm] = useState(null);
   const editId = sp.get('edit');
@@ -64,7 +66,7 @@ export default function Tracks() {
           <span className="spacer" />
           <button className="btn btn-sm" onClick={() => bulk('publish')}>Publish</button>
           <button className="btn btn-sm" onClick={() => bulk('unpublish')}>Unpublish</button>
-          <button className="btn btn-sm" onClick={() => bulk('reconvert')}>Reconvert</button>
+          {transcodes && <button className="btn btn-sm" onClick={() => bulk('reconvert')}>Reconvert</button>}
           <button className="btn btn-sm" onClick={() => bulk('restore')}>Restore</button>
           <button className="btn btn-sm btn-danger" onClick={() => setConfirm({ title: 'Delete tracks', message: `Delete ${sel.size} selected tracks?`, fn: () => bulk('delete') })}>Delete</button>
         </div>
@@ -104,7 +106,7 @@ export default function Tracks() {
                               : t.status === 'deleted'
                                 ? <button className="btn btn-sm" onClick={() => one(t, 'restore')}>Restore</button>
                                 : <button className="btn btn-sm" onClick={() => one(t, 'publish')}>Publish</button>}
-                            <button className="btn btn-sm" onClick={() => one(t, 'reconvert')}>Reconvert</button>
+                            {transcodes && <button className="btn btn-sm" onClick={() => one(t, 'reconvert')}>Reconvert</button>}
                             <button className="btn btn-sm btn-danger" aria-label={`Delete ${t.title}`} onClick={() => setConfirm({ title: 'Delete track', message: `Delete "${t.title}"?`, fn: () => one(t, 'delete') })}>Delete</button>
                           </div>
                         </td>

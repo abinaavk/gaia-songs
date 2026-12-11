@@ -21,7 +21,7 @@ export default function Dashboard() {
           if (t.draft) todo.push({ to: '/admin/tracks?status=draft', icon: 'album', text: `${plural(t.draft, 'song')} uploaded but not published yet`, cta: 'Review and publish' });
           if (d.pending_submissions) todo.push({ to: '/admin/submissions?status=pending', icon: 'list', text: `${plural(d.pending_submissions, 'contribution')} waiting for review`, cta: 'Review' });
           if (t.failed || j.failed) todo.push({ to: '/admin/jobs', icon: 'warn', text: `${plural((t.failed || 0) + (j.failed || 0), 'upload')} failed to convert`, cta: 'See what went wrong' });
-          if (d.ffmpeg === false) todo.push({ to: null, icon: 'warn', text: 'ffmpeg is missing, so uploads cannot be converted. Install it on the server.' });
+          if (d.ffmpeg === false && d.process_audio) todo.push({ to: null, icon: 'warn', text: 'Conversion is on, but ffmpeg is missing. Songs are stored as they are until ffmpeg is installed.' });
           if (d.disk && d.disk.level && d.disk.level !== 'ok') todo.push({ to: null, icon: 'warn', text: `The disk is ${Math.round(d.disk.percent)}% full (${bytes(d.disk.free_bytes)} free).` });
           return (
             <>
@@ -53,7 +53,7 @@ export default function Dashboard() {
                 <Stat label="Plays this week" value={fmtVal(d.plays_7d)} />
                 <Stat label="Music on disk" value={bytes(d.storage_bytes || 0)} />
                 {d.disk && <Stat label="Free disk space" value={bytes(d.disk.free_bytes)} />}
-                <Stat label="Converting now" value={fmtVal((j.queued || 0) + (j.running || 0))} />
+                <Stat label="Processing now" value={fmtVal((j.queued || 0) + (j.running || 0))} />
               </div>
               {Array.isArray(d.recent_audit) && d.recent_audit.length > 0 && (
                 <section className="card" style={{ marginTop: 16 }} aria-label="Recent admin actions">
