@@ -269,7 +269,7 @@ def reg(c, email="new@example.com", password=PASSWORD, invite=None, name="New"):
 
 def test_config_endpoint(app, make_app):
     cfg = app.test_client().get("/api/auth/config").get_json()
-    assert cfg == {"registration": "invite", "google": False, "setup_needed": True}
+    assert cfg == {"registration": "invite", "google": False, "setup_needed": True, "transcoding": False}
     add_user(app, "a@example.com")
     assert app.test_client().get("/api/auth/config").get_json()["setup_needed"] is False
 

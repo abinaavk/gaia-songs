@@ -1,5 +1,5 @@
 import { createStore } from './store';
-import { get, put, post } from './api';
+import { get, put, post, setServerTranscodes } from './api';
 
 const LS = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const LSset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
@@ -7,7 +7,7 @@ const LSset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 // ---- auth
 export const authStore = createStore({ loaded: false, user: null, config: { registration: false, google: false, setup_needed: false } });
 export async function loadAuth() {
-  try { const c = await get('/api/auth/config'); authStore.set({ config: c }); } catch { /* ignore */ }
+  try { const c = await get('/api/auth/config'); setServerTranscodes(c.transcoding !== false); authStore.set({ config: c }); } catch { /* ignore */ }
   try {
     const r = await get('/api/me');
     authStore.set({ user: r.user, loaded: true });

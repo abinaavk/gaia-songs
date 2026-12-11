@@ -88,3 +88,4 @@
 @keyframes up-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 @media (prefers-reduced-motion: reduce) { .progress.indeterminate > i { animation: none; } }
 [data-theme=light] .up-batch.warn, [data-theme=light] .up-rights.warn { border-color: #a16207; }
+.adm-sub { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line, rgba(255,255,255,.1)); }

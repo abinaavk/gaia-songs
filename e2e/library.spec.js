@@ -98,7 +98,7 @@ test.describe('library features', () => {
   test('lyrics: synced line highlights follow playback', async ({ page }, ti) => {
     await playRow(page, 0);   // Aurora Drift has LRC lyrics
     await controls(page, ti);
-    if (!isPhone(ti)) await page.getByRole('button', { name: 'Now playing view' }).click();
+    if (!isPhone(ti)) await page.getByRole('button', { name: 'Lyrics' }).click();
     const box = page.getByTestId('lyrics-synced');
     await expect(box).toBeVisible();
     await expect(box.locator('p')).toHaveCount(14);

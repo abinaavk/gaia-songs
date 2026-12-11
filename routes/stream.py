@@ -20,7 +20,7 @@ def pick_file(gs, tid, quality, fmt=None):
         r = d.one("SELECT * FROM track_files WHERE track_id=? AND kind=?", (tid, fmt))
         if r:
             return r
-    if quality in ("normal", "low"):
+    if quality in ("normal", "low") and core.transcoding(gs):
         return workers.transcode_tier(gs, tid, quality)
     if quality == "original":
         r = d.one("SELECT * FROM track_files WHERE track_id=? AND kind='original'", (tid,))

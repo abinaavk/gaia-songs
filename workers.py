@@ -119,6 +119,13 @@ def validate_audio(c, path, filename="") -> dict:
     ext = Path(filename or str(path)).suffix.lower()
     if ext not in ALLOWED_EXT:
         raise ApiError(415, "unsupported_type", f"Extension '{ext}' is not an allowed audio type.")
+    light = light_probe(path, filename)
+    if light is not None:
+        if light["duration_ms"] <= 0 or light["duration_ms"] > MAX_DURATION_S * 1000:
+            raise ApiError(415, "invalid_audio", "Audio has no valid duration.")
+        return light
+    if not c.ffprobe:
+        raise ApiError(415, "invalid_audio", "File content is not a supported audio format.")
     info = probe(c, path)
     audio = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
     fmts = set((info.get("format", {}).get("format_name") or "").split(","))
@@ -137,6 +144,63 @@ def validate_audio(c, path, filename="") -> dict:
         "bitrate": core.to_int(br), "sample_rate": core.to_int(a.get("sample_rate")), "channels": a.get("channels"),
         "tags": _tags(info), "has_video": any(s.get("codec_type") == "video" for s in info.get("streams", [])),
     }
+
+
+# mutagen type name -> (format name, codec)
+_MUTAGEN_KIND = {"MP3": ("mp3", "mp3"), "EasyMP3": ("mp3", "mp3"), "MP4": ("mp4", "aac"), "EasyMP4": ("mp4", "aac"),
+                 "FLAC": ("flac", "flac"), "OggVorbis": ("ogg", "vorbis"), "OggOpus": ("ogg", "opus"), "OggFLAC": ("ogg", "flac"),
+                 "WAVE": ("wav", "pcm"), "AIFF": ("aiff", "pcm"), "AAC": ("aac", "aac")}
+
+
+def light_probe(path, filename="") -> dict | None:
+    """Read duration, codec, tags and the cover picture with mutagen: no ffmpeg, little memory.
+    Returns None when mutagen cannot read the file as audio."""
+    import mutagen
+    try:
+        f = mutagen.File(str(path))
+    except Exception:
+        return None
+    if f is None or not getattr(f, "info", None):
+        return None
+    kind = _MUTAGEN_KIND.get(type(f).__name__)
+    if not kind:
+        return None
+    dur = float(getattr(f.info, "length", 0) or 0)
+    codec = kind[1]
+    if kind[0] == "mp4":
+        codec = (getattr(f.info, "codec", "") or "aac").split(".")[0].replace("mp4a", "aac")
+    tags, cover = {}, None
+    try:
+        e = mutagen.File(str(path), easy=True)
+        for k, v in (getattr(e, "tags", None) or {}).items():
+            v = v if isinstance(v, (list, tuple)) else [v]
+            if v:
+                tags.setdefault(k.lower(), ";".join(str(x) for x in v))
+    except Exception:
+        pass
+    raw = getattr(f, "tags", None)
+    try:
+        if raw is not None:
+            for k in getattr(raw, "keys", lambda: [])():
+                key = str(k)
+                if key.startswith("APIC") and cover is None:
+                    cover = raw[k].data
+                elif key.upper().startswith("TXXX:REPLAYGAIN_TRACK_GAIN") or key.lower() == "replaygain_track_gain":
+                    v = raw[k]
+                    tags.setdefault("replaygain_track_gain", str(getattr(v, "text", [v])[0] if hasattr(v, "text") else (v[0] if isinstance(v, list) else v)))
+            if cover is None and "covr" in raw and raw["covr"]:
+                cover = bytes(raw["covr"][0])
+        if cover is None and getattr(f, "pictures", None):
+            cover = f.pictures[0].data
+        if cover is None and raw is not None and "metadata_block_picture" in raw:
+            import base64
+            from mutagen.flac import Picture
+            cover = Picture(base64.b64decode(raw["metadata_block_picture"][0])).data
+    except Exception as ex:
+        log.debug("cover read failed: %s", ex)
+    return {"duration_ms": int(dur * 1000), "codec": codec, "format": kind[0],
+            "bitrate": core.to_int(getattr(f.info, "bitrate", None)), "sample_rate": core.to_int(getattr(f.info, "sample_rate", None)),
+            "channels": getattr(f.info, "channels", None), "tags": tags, "has_video": False, "cover": cover, "light": True}
 
 
 def _first_int(s):
@@ -515,6 +579,38 @@ def _span(report, stage, lo, hi):
 _DROP_SOURCE = {"duplicate", "unsupported", "unsupported_format", "too_long", "invalid_audio", "unsupported_type", "source_missing"}
 
 
+def _replay_gain(tags):
+    m = re.match(r"\s*([-+]?\d+(?:\.\d+)?)", str(tags.get("replaygain_track_gain") or ""))
+    return float(m.group(1)) if m else None
+
+
+def _finish_light(gs, job, p, tid, src, info, meta, cover_id, folder, external, report) -> dict:
+    """Store the upload as it is and stream it directly: no conversion, done in a moment."""
+    c, d = gs.cfg, gs.db
+    ext = src.suffix.lower() or Path(p.get("filename", "")).suffix.lower()
+    dest = folder / ("original" + ext)
+    report("Saving", 0.90)
+    shutil.copy2(src, dest) if external else shutil.move(str(src), str(dest))
+    d.x("DELETE FROM track_files WHERE track_id=? AND kind!='cache'", (tid,))
+    d.x("INSERT INTO track_files(track_id,kind,tier,path,mime,codec,bitrate,size,created_at,last_access) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (tid, "main", None, core.rel_path(c, dest), MIME.get(ext, "application/octet-stream"), info["codec"], info["bitrate"],
+         dest.stat().st_size, now(), now()))
+    after = p.get("after", "draft")
+    gain = _replay_gain(info.get("tags") or {})
+    with d.tx():
+        d.x("""UPDATE tracks SET duration_ms=?, codec=?, bitrate=?, sample_rate=?, channels=?, replay_gain=?, cover_id=?, status=?, updated_at=?
+               WHERE id=?""", (info["duration_ms"], info["codec"], info["bitrate"], info["sample_rate"], info["channels"], gain, cover_id, after, now(), tid))
+        apply_metadata(d, tid, meta)
+        r = d.one("SELECT album_id FROM tracks WHERE id=?", (tid,))
+        if cover_id and r["album_id"]:
+            d.x("UPDATE albums SET cover_id=? WHERE id=? AND cover_id IS NULL", (cover_id, r["album_id"]))
+        d.x("UPDATE submissions SET status='pending' WHERE track_id=? AND status='processing'", (tid,))
+        if p.get("autopublish") and rights_ok(d, tid):
+            publish_track(d, tid, job["user_id"])
+    core.log_activity(d, job["user_id"], "upload", {"track_id": tid, "title": meta.get("title")})
+    return {"track_id": tid, "status": d.one("SELECT status FROM tracks WHERE id=?", (tid,))["status"]}
+
+
 def run_ingest(gs, job) -> dict:
     c, d = gs.cfg, gs.db
     p = jload(job["payload"], {})
@@ -528,14 +624,19 @@ def run_ingest(gs, job) -> dict:
         report("Checking the file", 0.02)
         info = validate_audio(c, src, p.get("filename", src.name))
         dur = info.get("duration_ms")
+        convert = core.transcoding(gs)
         report("Checking for duplicates", 0.05)
-        ahash = audio_hash(c, src)
+        ahash = audio_hash(c, src) if convert else None      # without ffmpeg, the upload's file hash already catches duplicates
         if ahash:
             dup = d.one("SELECT id FROM tracks WHERE audio_hash=? AND id!=? AND deleted_at IS NULL AND status!='failed'", (ahash, tid))
             if dup:
                 raise ApiError(409, "duplicate", f"Same audio already exists as track {dup['id']}.", track_id=dup["id"])
-        report("Measuring loudness", 0.10)
-        lufs = measure_loudness(c, src, dur, _span(report, "Measuring loudness", 0.10, 0.30))
+        if convert:
+            report("Measuring loudness", 0.10)
+            lufs = measure_loudness(c, src, dur, _span(report, "Measuring loudness", 0.10, 0.30))
+        else:
+            report("Reading tags", 0.30)
+            lufs = None
         settings = core.get_settings(d)
         meta = tags_to_meta(info["tags"], p.get("filename", ""))
         user_meta = {k: v for k, v in (p.get("meta") or {}).items() if v not in (None, "", [])}
@@ -545,7 +646,13 @@ def run_ingest(gs, job) -> dict:
         # cover
         cover_id = d.one("SELECT cover_id FROM tracks WHERE id=?", (tid,))["cover_id"]
         cover_bytes = None
-        if not cover_id and info["has_video"]:
+        if not cover_id and info.get("cover"):
+            try:
+                cover_bytes = info["cover"]
+                cover_id = process_image(gs, cover_bytes, "cover", job["user_id"])
+            except ApiError:
+                cover_id, cover_bytes = None, None
+        elif not cover_id and info["has_video"] and convert:
             tmpc = c.data / "tmp" / f"cover_{uuid.uuid4().hex}.jpg"
             try:
                 if extract_cover(c, src, tmpc):
@@ -561,6 +668,8 @@ def run_ingest(gs, job) -> dict:
             f = core.data_path(c, ip["path"]) / "800.jpg"
             cover_bytes = f.read_bytes() if f.exists() else None
         folder = lib_dir(c, tid)
+        if not convert:
+            return _finish_light(gs, job, p, tid, src, info, meta, cover_id, folder, external, report)
         main = folder / "main.m4a"
         report("Converting", 0.30)
         convert_audio(c, src, main, "aac", int(settings.get("aac_bitrate_k") or 256), dur, _span(report, "Converting", 0.30, 0.85))
@@ -623,6 +732,8 @@ MIME = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".wav": "audio/wav", ".aiff
 def run_reconvert(gs, job) -> dict:
     c, d = gs.cfg, gs.db
     tid = job["track_id"]
+    if not core.transcoding(gs):
+        raise ApiError(409, "conversion_off", "Audio conversion is turned off in Settings, so there is nothing to reconvert.")
     orig = d.one("SELECT path FROM track_files WHERE track_id=? AND kind='original'", (tid,))
     if not orig:
         raise ApiError(409, "no_original", "Original file was not kept; cannot reconvert.")

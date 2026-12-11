@@ -68,7 +68,7 @@ def dashboard():
         plays_total=d.one("SELECT COUNT(*) n FROM play_history")["n"],
         pending_submissions=d.one("SELECT COUNT(*) n FROM submissions WHERE status='pending'")["n"],
         jobs=jobs, storage_bytes=storage, cache_bytes=cache, disk=core.disk_status(c),
-        ffmpeg=bool(c.ffmpeg and c.ffprobe), version=core.VERSION,
+        ffmpeg=bool(c.ffmpeg and c.ffprobe), process_audio=bool(core.get_setting(d, "process_audio")), version=core.VERSION,
         recent_audit=[_audit_out(r, d) for r in d.q("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8")],
     )
 
@@ -181,6 +181,8 @@ def _do_unpublish(d, tid):
 
 
 def _do_reconvert(d, tid):
+    if not core.transcoding(gs()):
+        raise ApiError(409, "conversion_off", "Songs are kept as uploaded on this server, so there is nothing to convert.")
     r = _track_row(d, tid)
     if r["deleted_at"]:
         raise ApiError(404, "not_found", "Track not found.")
@@ -904,7 +906,7 @@ def _setting_checks():
             _bad("registration must be invite, open, closed or null.")
         return v
 
-    return {"registration": reg, "keep_original": boolean, "make_opus": boolean, "make_flac": boolean,
+    return {"registration": reg, "process_audio": boolean, "keep_original": boolean, "make_opus": boolean, "make_flac": boolean,
             "aac_bitrate_k": intr(64, 512), "transcode_cache_mb": intr(0, 1_000_000), "allow_contribute": boolean,
             "max_queue": intr(10, 100000)}
 
@@ -912,6 +914,7 @@ def _setting_checks():
 def _settings_view(d):
     s = core.get_settings(d)
     s["registration_effective"] = core.registration_mode(d, cfg())
+    s["ffmpeg_available"] = bool(cfg().ffmpeg)
     return s
 
 
@@ -926,7 +929,7 @@ def settings_get():
 def settings_put():
     d, b = db(), body()
     checks = _setting_checks()
-    unknown = [k for k in b if k not in checks and k != "registration_effective"]
+    unknown = [k for k in b if k not in checks and k not in ("registration_effective", "ffmpeg_available")]
     if unknown:
         _bad("Unknown setting(s): " + ", ".join(sorted(unknown)), "unknown_setting")
     changed = {}

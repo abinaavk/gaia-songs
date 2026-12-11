@@ -5,22 +5,55 @@ import Icon, { Equalizer } from './Icon';
 import { useStore } from '../lib/store';
 import { uiStore, setUi } from '../lib/stores';
 import { playerStore, removeFromQueue, moveInQueue, clearQueue, cmd } from '../player/sync';
-import { ArtistLinks } from './PlayerParts';
+import { ArtistLinks, LikeButton } from './PlayerParts';
 import { get } from '../lib/api';
 import { openMenu, trackMenuItems } from './ContextMenu';
 import Tabs from './Tabs';
 
-function Details({ track }) {
+function ArtistCard({ id }) {
+  const [a, setA] = useState(null);
+  useEffect(() => { setA(null); if (id) get(`/api/artists/${id}`).then((r) => setA(r.artist || null)).catch(() => setA(null)); }, [id]);
+  if (!a) return null;
+  return (
+    <Link to={`/artist/${a.id}`} className="np-card np-artist" data-testid="np-artist">
+      <Cover id={a.image_id} round size={160} icon="user" />
+      <span style={{ minWidth: 0 }}>
+        <span className="np-card-h">About the artist</span>
+        <span className="t ell" style={{ display: 'block' }}>{a.name}</span>
+        <span className="s">{a.track_count} {a.track_count === 1 ? 'song' : 'songs'}</span>
+        {a.bio && <span className="bio">{a.bio}</span>}
+      </span>
+    </Link>
+  );
+}
+
+function Details({ track, nextUp, onOpenQueue }) {
   const [info, setInfo] = useState(null);
   useEffect(() => { setInfo(null); get(`/api/tracks/${track.id}`).then((r) => setInfo(r.info || {})).catch(() => setInfo({})); }, [track.id]);
-  const rows = info ? [['Licence', info.licence], ['Credit', info.credit_text], ['Composer', info.composer], ['Label', info.label], ['Codec', info.codec]].filter(([, v]) => v) : [];
+  const rows = info ? [['Licence', info.licence], ['Credit', info.credit_text], ['Composer', info.composer], ['Label', info.label], ['Format', info.codec]].filter(([, v]) => v) : [];
+  const artistId = (track.artists?.[0] || track.artist)?.id;
   return (
     <div className="np-detail" data-testid="np-details">
       <Cover id={track.cover_id} color={track.color} size={800} />
-      <h2>{track.title}</h2>
-      <div className="muted"><ArtistLinks track={track} /></div>
-      {track.album && <div className="muted"><Link to={`/album/${track.album.id}`}>{track.album.title}</Link>{track.year ? ` · ${track.year}` : ''}</div>}
-      {rows.length > 0 && <div className="card-info"><dl>{rows.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></div>}
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h2 className="ell">{track.title}</h2>
+          <div className="muted ell"><ArtistLinks track={track} /></div>
+        </div>
+        <LikeButton track={track} />
+      </div>
+      {track.album && <div className="muted ell" style={{ fontSize: 13 }}><Link to={`/album/${track.album.id}`}>{track.album.title}</Link>{track.year ? ` · ${track.year}` : ''}</div>}
+      {artistId && <ArtistCard id={artistId} />}
+      {rows.length > 0 && <div className="np-card"><span className="np-card-h">Credits</span><dl>{rows.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></div>}
+      <div className="np-card" data-testid="np-next">
+        <div className="row"><span className="np-card-h" style={{ margin: 0 }}>Next in queue</span><span className="spacer" /><button className="btn btn-sm btn-ghost" onClick={onOpenQueue}>Open queue</button></div>
+        {nextUp ? (
+          <div className="qrow" style={{ padding: '6px 0 0' }}>
+            <Cover id={nextUp.track.cover_id} color={nextUp.track.color} size={96} />
+            <div className="ell" style={{ flex: 1 }}><div className="t ell">{nextUp.track.title}</div><div className="s ell">{(nextUp.track.artists?.length ? nextUp.track.artists : [nextUp.track.artist]).map((x) => x?.name).join(', ')}</div></div>
+          </div>
+        ) : <p className="muted" style={{ margin: '6px 0 0' }}>Nothing comes after this song.</p>}
+      </div>
     </div>
   );
 }
@@ -43,11 +76,11 @@ export default function QueuePanel() {
   return (
     <aside className="rpanel" aria-label="Queue and details" data-testid="right-panel">
       <div className="rp-head">
-        <Tabs tabs={[['queue', 'Queue'], ['details', 'Now playing']]} value={tab} onChange={(v) => { setTab(v); }} label="Right panel" />
+        <Tabs tabs={[['details', 'Now playing'], ['queue', 'Queue']]} value={tab} onChange={(v) => { setTab(v); setUi({ rightPanel: v }); }} label="Right panel" />
         <button className="icon-btn" aria-label="Close panel" onClick={() => setUi({ rightPanel: null })}><Icon name="close" /></button>
       </div>
       <div className="rp-body">
-        {tab === 'details' ? (s?.track ? <Details track={s.track} /> : <p className="muted" style={{ padding: 16 }}>Nothing is playing.</p>) : (
+        {tab === 'details' ? (s?.track ? <Details track={s.track} nextUp={upcoming[0]?.e} onOpenQueue={() => { setTab('queue'); setUi({ rightPanel: 'queue' }); }} /> : <p className="muted" style={{ padding: 16 }}>Nothing is playing.</p>) : (
           <>
             {s?.track && (<><h3 style={{ padding: '8px 8px', fontSize: 14 }} className="muted">Now playing</h3>
               <div className="qrow cur"><Cover id={s.track.cover_id} color={s.track.color} size={96} /><div className="ell" style={{ flex: 1 }}><div className="t ell">{s.track.title}</div><div className="s ell"><ArtistLinks track={s.track} /></div></div><Equalizer playing={!!s.is_playing} /></div></>)}

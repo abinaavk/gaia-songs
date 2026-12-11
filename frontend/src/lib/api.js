@@ -69,7 +69,11 @@ export const qs = (obj) => {
 
 export const coverUrl = (id, size = 300) => (id ? `/api/covers/${id}?size=${size}` : null);
 /** 'auto' picks a tier from the connection: Low with Data Saver or a slow link, Normal on mobile data, High otherwise. */
+let serverTranscodes = true;
+/** The server says whether it makes quality tiers. When it doesn't, every song streams as the uploaded file. */
+export const setServerTranscodes = (v) => { serverTranscodes = !!v; };
 export function resolveQuality(quality, conn = typeof navigator !== 'undefined' ? navigator.connection : null) {
+  if (!serverTranscodes) return 'original';
   if (quality !== 'auto') return quality || 'high';
   if (!conn) return 'high';
   if (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '')) return 'low';

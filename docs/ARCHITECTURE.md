@@ -1,7 +1,7 @@
 # Architecture
 
 ## Overview
-- Backend: Flask app served by waitress (threaded), one process. Modules: `core.py` (config, SQLite access, migrations, helpers), `auth.py` (passwords, sessions, tokens, admin CLI), `oauth_google.py`, `workers.py` (upload jobs, ffmpeg conversion, covers), `scanner_import.py` (folder and URL import), `player_state.py` (devices, realtime hub, playback state), `routes/` (HTTP blueprints).
+- Backend: Flask app served by waitress (threaded), one process. Modules: `core.py` (config, SQLite access, migrations, helpers), `auth.py` (passwords, sessions, tokens, admin CLI), `oauth_google.py`, `workers.py` (upload jobs: tags and cover read with mutagen, file stored as uploaded; optional ffmpeg conversion), `scanner_import.py` (folder and URL import), `player_state.py` (devices, realtime hub, playback state), `routes/` (HTTP blueprints).
 - Storage: SQLite (WAL, foreign keys on, one connection per thread) plus files under `GSONGS_DATA`. Schema changes are numbered SQL files in `migrations/`, applied in order inside a transaction and tracked in `schema_version`.
 - Frontend: React single-page app built by Vite to `dist/`, served at `/` with SPA fallback for non-`/api` paths. Installable as a PWA.
 - Security: session cookie `gs_session` (30 days, hashed server side), CSRF protection by requiring `X-Request: GaiaSongs` on browser writes, argon2 password hashing, SQLite-backed rate limits (login: 5 failures per 15 minutes), bearer tokens only on `/api/v1`.

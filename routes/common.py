@@ -167,7 +167,9 @@ def track_detail(d, tid, uid=None) -> dict | None:
 
 
 def audio_duplicate(c, d, path: Path):
-    """Return the existing track row whose decoded-audio hash matches `path` (or None)."""
+    """Return the existing track row whose decoded-audio hash matches `path` (or None). Skipped when conversion is off."""
+    if not core.transcoding(core.gs()):
+        return None
     h = workers.audio_hash(c, path)
     if not h:
         return None

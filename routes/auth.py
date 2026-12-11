@@ -22,7 +22,8 @@ def _gs():
 def config():
     d, c = db(), cfg()
     n = d.one("SELECT COUNT(*) c FROM users")["c"]
-    return jsonify(registration=core.registration_mode(d, c), google=c.google_enabled, setup_needed=(n == 0))
+    return jsonify(registration=core.registration_mode(d, c), google=c.google_enabled, setup_needed=(n == 0),
+                   transcoding=core.transcoding(core.gs()))
 
 
 @bp.get("/api/me")
